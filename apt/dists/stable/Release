@@ -1,24 +1,24 @@
 Architectures: amd64
 Codename: stable
 Components: main
-Date: Sat, 21 Nov 2026 21:56:48 +0000
+Date: Sat, 26 Dec 2026 20:13:48 +0000
 Description: vanilla-router updates
 Label: vanilla-router
 Origin: vanilla-router
 Suite: stable
 MD5Sum:
- 55c07e1e654d06ac369a163b0200d65f              188 Release
- 2bbee8770b4cc7383bec37f991a8c612            11000 main/binary-amd64/Packages
- af99d6cf10cd0a936f3574458c439876             2584 main/binary-amd64/Packages.gz
+ 34a9cd8cbca0537ef4cb532c179fd17b              188 Release
+ 507cd40d73c26fd521ec3a84fec3e9af            12014 main/binary-amd64/Packages
+ b0598adc5f555a2b2780da21907d57d3             2769 main/binary-amd64/Packages.gz
 SHA1:
- bd4701d1df34d429bd3693f089c8a46e831fe45c              188 Release
- e398d9dfe560ed0100826252f0d1354827e78c66            11000 main/binary-amd64/Packages
- e4729ab76fbc81f0ab283b63509243afcfe9891f             2584 main/binary-amd64/Packages.gz
+ 9a23e33cf2158cfff0c00d7921ff788f5dd5b8ea              188 Release
+ 142208b4378179db5845098ef6ac9bfb74061a49            12014 main/binary-amd64/Packages
+ bedceba0a6f770c0b49f3dab39932c7625297cf4             2769 main/binary-amd64/Packages.gz
 SHA256:
- 46815838999e05bd39987b170e645a2d8f6f0d63626f146b47224d286356aecc              188 Release
- 2098b04053c0f8548f2c5ba1f50f937e29db607ccd27fc5730359026b77c0d79            11000 main/binary-amd64/Packages
- c1ed66578621b5df1985350212d620f4aed49d88ac1318cf7b9822fa951a428e             2584 main/binary-amd64/Packages.gz
+ 1845409f5d38739160298206afcc0a1a7d66ee61c1e73b3474d4d6645317e95f              188 Release
+ 0571ec168fdd00c26ca30556e580c9d78866fdc8546ecf9ca0e8e8ed30651327            12014 main/binary-amd64/Packages
+ 92bc36ee4fb653513e4e19965ea11157db7bc582ad078581d88092b8e59de8b3             2769 main/binary-amd64/Packages.gz
 SHA512:
- 2ea604bd40d973e310d9dcf993b37ebd5ed68c87792db5040236af6ae816f9ad7031931f0d016eb52434f6934af1c09cfc40b5fa639be4bf264577836ba236aa              188 Release
- 3a9f6f3ff19dc9e9d1423950f78ca98be153f97c6300dfe2b6d6d26709ce79151bc737ceb3ad53a0fe657990727cb40fa410e79764a251114445c6f9f4f5a8bd            11000 main/binary-amd64/Packages
- 5967043c1b5f9e9e38d79170cc8938ad7a874d6f7da475fb887655238f12d3284bed8614a004c48c9ddf4b5a963cebbd2d669a7f8ae6efe3a56a29f6afe1293b             2584 main/binary-amd64/Packages.gz
+ b8d0830cd315651bb4e2d4a86badfab8bd120ef578ccceccc8b947d34aa6b37673185095e573ae6f4a5709a43851cdcc75b447e08193f0a98d7818fdb66f5db8              188 Release
+ 9aa9f939710b975f367bd20ab73b6961000a98562adbe6bf0de93d7ab62eb7c1d12d550f1bf1676ff76003fd1842d88f801ae08832f41162e0eaee304840a92f            12014 main/binary-amd64/Packages
+ 37036b1616e1b33701f2e4fde542f1d92860fdc72c990f2aca9ad168f8bc423a1cec54b4833346f803389970b47f1a33dd6ea02d78e093f575bb6378a83137ca             2769 main/binary-amd64/Packages.gz

@@ -2,6 +2,12 @@
 
 Pre-releases: **not ready for production use**. See [the status](docs/architecture.md#15-status-what-has-been-tested-for-real).
 
+## 0.0.16 (2026-12-26)
+
+### Fixed
+
+- After a restart the file share could start before the home network port had its address and then could not be reached from the home network until it was restarted by hand.
+
 ## 0.0.15 (2026-11-21)
 
 ### Fixed

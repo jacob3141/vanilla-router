@@ -2,6 +2,18 @@
 
 Pre-releases: **not ready for production use**. See [the status](docs/architecture.md#15-status-what-has-been-tested-for-real).
 
+## 0.0.18 (2026-12-27)
+
+### Added
+
+- Servers: the new page Servers connects your own Ubuntu 26.04 servers through the small package `vanilla-server`. It shows load, memory, disks and waiting updates, switches a server on and off, and says what keeps it on. A server switches itself off once nobody is signed in, no file on its share is open, no program holds a lock and no update, disk check or backup is running. On the command line: `vrctl server`, and `vr-server status` or `vr-server hold 3h` on the server.
+- Boot medium for servers: a small ISO for USB stick or virtual drive that installs Ubuntu Server 26.04 with `vanilla-server` from the internet on an empty computer (BIOS and UEFI with Secure Boot) and connects it with the router.
+- Remote management: the router switches servers on and off through iLO, iDRAC and others (Redfish, or IPMI 2.0 for older ones) and starts the boot medium through their virtual drive. Some manufacturers want a license for the virtual drive.
+
+### Changed
+
+- A backup server with `vanilla-server` decides itself when to switch off after a backup. Backup servers without it work as before.
+
 ## 0.0.17 (2026-12-27)
 
 ### Added

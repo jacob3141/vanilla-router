@@ -144,6 +144,24 @@ Description: Router built from an unmodified Ubuntu Server
 
 Package: vanilla-router
 Architecture: amd64
+Version: 0.0.18
+Priority: optional
+Section: net
+Maintainer: vanilla-router <vanilla-router@invalid>
+Depends: ubuntu-minimal, systemd-resolved, ca-certificates, nftables, dnsmasq-base, ppp, btrfs-progs, chrony, openssh-server, openssh-client, rsync, unattended-upgrades, apparmor, ethtool, iproute2, samba, docker.io, docker-compose-v2, git
+Filename: pool/main/v/vanilla-router/vanilla-router_0.0.18_amd64.deb
+Size: 6895168
+MD5sum: b6aa97b711ccede3f9597de29db8af09
+SHA1: 8e294e141661a0ae7713f777a2719f8b96d0770a
+SHA256: 98c3b8d951b8c4fb28f6b1e72a210eef29d29fe4161cf252981e950f44d1fe9b
+SHA512: 48e0044df86cd1bc08be00f00857dcc41feb033fc5e5bf0f6430a421db9f316017a4a8c7357e685cb486a7dec2e30f535f3799234a52735551b50797d03785f0
+Homepage: https://github.com/jacob3141/vanilla-router
+Description: Router built from an unmodified Ubuntu Server
+ Generates network, firewall, DNS and DHCP from a single configuration file
+ (/etc/vanilla-router/config.json) and applies changes checked and with rollback.
+
+Package: vanilla-router
+Architecture: amd64
 Version: 0.0.5
 Priority: optional
 Section: net
@@ -231,4 +249,23 @@ Homepage: https://github.com/jacob3141/vanilla-router
 Description: Router built from an unmodified Ubuntu Server
  Generates network, firewall, DNS and DHCP from a single configuration file
  (/etc/vanilla-router/config.json) and applies changes checked and with rollback.
+
+Package: vanilla-server
+Architecture: amd64
+Version: 0.0.18
+Priority: optional
+Section: net
+Maintainer: vanilla-router <vanilla-router@invalid>
+Depends: ethtool, libpam-systemd (>= 257), systemd, unattended-upgrades
+Conflicts: vanilla-router
+Filename: pool/main/v/vanilla-server/vanilla-server_0.0.18_amd64.deb
+Size: 2311052
+MD5sum: cc45f109d07b19cad10e89c8b7f90799
+SHA1: a58f9084512a54cc89d93c65b1bf95ed38b7229c
+SHA256: 8241e06fecbe393103efc884c444f318549cd4432079507881dc7e0b1d9d8006
+SHA512: c3b923cfdfe02a014a8fe9a10dc6fb707bcbb201674811787be89e5d839bf07b476a8f68257d230e013047909271de275c28c6256167a9a8ccea53a3d7211db6
+Homepage: https://github.com/jacob3141/vanilla-router
+Description: Connects a server with the vanilla-router of its home network
+ The router switches the server on when it is needed and shows how it is doing. The server switches itself off
+ when nothing needs it any more. Connect it with: vr-server pair
 

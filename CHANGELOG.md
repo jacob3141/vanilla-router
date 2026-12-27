@@ -2,6 +2,17 @@
 
 Pre-releases: **not ready for production use**. See [the status](docs/architecture.md#15-status-what-has-been-tested-for-real).
 
+## 0.0.17 (2026-12-27)
+
+### Added
+
+- Backup servers: the new page Backup copies the settings, the file share and the containers to any number of Linux computers in the home network, on schedule and in versions. The router creates an SSH key per server, wakes the server by Wake-on-LAN and shuts it down again.
+- Restore: every part of a backup can be brought back from the same page. With the recovery file a new router takes over everything from a broken one, even with other network ports.
+
+### Changed
+
+- `rsync` and `openssh-client` are now installed.
+
 ## 0.0.16 (2026-12-26)
 
 ### Fixed

@@ -11,7 +11,7 @@
 # Usage: test/dev/webui.sh [port]          default 9443, then open http://127.0.0.1:9443
 #        VR_DETECTED=pppoe test/dev/webui.sh   pretend the assistant detected PPPoE over VLAN 7
 #        VR_WIFI=1 test/dev/webui.sh           simulate a Wi-Fi adapter, the page appears (F-WIFI-04)
-#        VR_APD=1 VR_WIFI=1 test/dev/webui.sh   additionally a real vr-apd on 127.0.0.1:7443 and a real agent in a dry run
+#        VR_APD=1 VR_WIFI=1 test/dev/webui.sh   additionally a real vr-apd on 127.0.0.1:7443 and a real access point and server in a dry run
 # Stop with Ctrl+C. Work folder: test/dev/work (recreated at every start).
 set -euo pipefail
 export CGO_ENABLED=0 # the project is pure Go, do not depend on a C toolchain
@@ -26,7 +26,7 @@ command -v go >/dev/null || { echo "go is missing, see docs/development.md" >&2;
 rm -rf "$WORK"
 mkdir -p "$WORK/bin" "$WORK/root/etc/vanilla-router" "$WORK/data" dev
 echo "building vr-webui and vrctl …"
-go build -ldflags "-X main.version=dev" -o "$WORK/bin/" ./cmd/vr-webui ./cmd/vrctl
+go build -ldflags "-X main.version=dev" -o "$WORK/bin/" ./cmd/vr-webui ./cmd/vrctl ./cmd/vr-server
 
 CFG="$WORK/root/etc/vanilla-router/config.json"
 "$WORK/bin/vrctl" default --wan-mac 02:00:00:00:00:01 --lan-mac 02:00:00:00:00:02,02:00:00:00:00:03 >"$CFG"
@@ -67,6 +67,7 @@ if [ -n "${VR_APD:-}" ]; then
 	"$WORK/bin/vr-webui" apd --helper "$SOCKS/helper.sock" --listen 127.0.0.1:7443 >"$WORK/apd.log" 2>&1 &
 	sleep 1
 	"$WORK/bin/vrctl" ap run --dry "$PWD/$WORK/ap-root" --router 127.0.0.1:7443 >"$WORK/agent.log" 2>&1 &
+	"$WORK/bin/vr-server" run --dry "$PWD/$WORK/server" --router 127.0.0.1:7443 >"$WORK/server.log" 2>&1 &
 fi
 
 for _ in $(seq 50); do

@@ -40,6 +40,10 @@ type Config struct {
 	Updates  Updates   `json:"updates"`
 	// Backup: servers this router backs itself up to, optional.
 	Backup *Backup `json:"backup,omitempty"`
+	// Servers: computers with the package vanilla-server (PLAN.md 3.13), optional.
+	Servers []Server `json:"servers,omitempty"`
+	// Management: iLO, iDRAC and other remote managements (PLAN.md 3.13.6), optional.
+	Management []BMC `json:"management,omitempty"`
 }
 
 // System holds general settings.

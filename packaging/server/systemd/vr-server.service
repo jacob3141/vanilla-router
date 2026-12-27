@@ -1,0 +1,44 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Connects this server with its vanilla-router (PLAN.md 3.13) and decides when it switches off. No root: what needs it
+# is done by vr-server-helper.service with its fixed actions.
+[Unit]
+Description=vanilla-server
+After=network-online.target dbus.service vr-server-helper.service
+Wants=network-online.target vr-server-helper.service
+
+[Service]
+Type=simple
+User=vr-server
+Group=vr-server
+ExecStart=/usr/sbin/vr-server run
+StateDirectory=vanilla-server
+StateDirectoryMode=0700
+RuntimeDirectory=vr-server
+RuntimeDirectoryMode=0755
+Restart=always
+RestartSec=5
+
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=read-only
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

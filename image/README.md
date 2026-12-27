@@ -1,5 +1,8 @@
 # Images (M3)
 
+The boot medium for servers (`server/`, `build-server.sh`) works differently and needs neither mkosi nor root, see
+[docs/architecture.md](../docs/architecture.md#18-servers). The rest of this page is about the router.
+
 | Folder | Result | Content |
 |---|---|---|
 | `target/` | `rootfs.tar.zst` | small base system of Ubuntu 26.04 (D-17) with vanilla-router, kernel, shim + GRUB, the router fetches the rest of `ubuntu-server` once online |

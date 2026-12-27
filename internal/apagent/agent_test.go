@@ -18,6 +18,7 @@ import (
 
 	"vanilla-router/internal/apd"
 	"vanilla-router/internal/gen"
+	"vanilla-router/internal/link"
 	"vanilla-router/internal/pairing"
 )
 
@@ -282,7 +283,7 @@ func TestApplyFailureRollsBack(t *testing.T) {
 	ctx := context.Background()
 	pairNow(t, ctx, a, b)
 	priv, _ := a.key()
-	c, err := a.client(priv, a.routerKey())
+	c, err := a.peer().Client(priv, a.routerKey())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -312,7 +313,7 @@ func TestTimerRollback(t *testing.T) {
 	ctx := context.Background()
 	pairNow(t, ctx, a, b)
 	priv, _ := a.key()
-	c, _ := a.client(priv, a.routerKey())
+	c, _ := a.peer().Client(priv, a.routerKey())
 	host := strings.TrimPrefix(ts.URL, "https://")
 	a.Apply(ctx, bundle("g1", conf("wlr0", "good")), c, host)
 	a.Apply(ctx, bundle("g2", conf("wlr0", "changed")), c, host)
@@ -343,8 +344,8 @@ func TestPinnedKey(t *testing.T) {
 	pairNow(t, ctx, a, b)
 	other, _, _ := pairing.NewKey()
 	priv, _ := a.key()
-	c, _ := a.client(priv, other)
-	if _, err := do(ctx, c, "GET", ts.URL+"/v1/hello", nil, nil); err == nil || !strings.Contains(err.Error(), "changed") {
+	c, _ := a.peer().Client(priv, other)
+	if _, err := link.Do(ctx, c, "GET", ts.URL+"/v1/hello", nil, nil); err == nil || !strings.Contains(err.Error(), "changed") {
 		t.Errorf("%v", err)
 	}
 }

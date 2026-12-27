@@ -1,7 +1,7 @@
 ---
 document: vanilla-router-plan
 title: "vanilla-router: planning document"
-version: 0.24
+version: 0.27
 status: draft
 license: AGPL-3.0-or-later
 updated: 2026-12-27
@@ -575,6 +575,163 @@ download address only the local file with `manifest.json` and `manifest.json.sig
 
 **Open:** code signing against the SmartScreen warning (Q-17), versions for macOS and Linux (Q-18), location and key management of downloads (Q-19).
 
+### 3.13 Servers
+
+**Status:** the project owner approved the scope of stage 1 on 2026-12-27 (Q-23). Stage 1 is built and passed the acceptance list in VMs, one
+real server is open. Stages 2 to 4 are a concept and are not approved. How it works: docs/architecture.md, section 18.
+Requirements: 4.10. Tasks: 7.4.
+
+**Idea:** the router is always on, servers do not have to be. So the router accepts work, wakes a server and shows the result. The
+server does the work and switches itself off when nothing needs it any more: whoever is last turns off the light. Backups
+(F-ADD-03) become one kind of work among several.
+
+```
+router (always on)                                   server (on demand)
+┌──────────────────────────────┐                    ┌───────────────────────────────────┐
+│ page "Servers"               │   wake packet ───▶ │ vr-server agent   (no root)       │
+│ helper: list, wake, queue    │                    │   │ reasons to stay on, health    │
+│ vr-apd ◀═ TLS, pinned keys ══╪════════════════════│   ▼ fixed list of actions         │
+└──────────────────────────────┘  the server calls  │ vr-server helper  (root)          │
+                                                    │   poweroff · jobs as systemd units│
+                                                    └───────────────────────────────────┘
+```
+
+#### 3.13.1 Building blocks
+
+| Topic | Proposal | Reason |
+|---|---|---|
+| Server | An existing Ubuntu Server 26.04 plus the package `vanilla-server`. Nothing else on it is changed | P-01. Whoever has a server already has data and services on it |
+| Code | Same repository, second package, one program `cmd/vr-server`, same version and release as vanilla-router | Shares pairing, protocol, tests and the signed package source (D-19) |
+| Connection | The server connects to the router and keeps a long poll open, as the access points do (`internal/apd`, `internal/apagent`) | The server gets no open port. TLS 1.3 with pinned Ed25519 keys exists already |
+| Pairing | One command on the server installs the package, then a six-digit code is compared on both sides (`internal/pairing`) | Same procedure as for access points, nothing to type in |
+| Router configuration | Optional block `servers` in `config.json` (name, MAC address, public key, wake, when to switch off). `schema` stays 1 | P-04, and an update needs no new setup (F-UPD-08) |
+| Limits on the server | `/etc/vanilla-server/config.json`: which kinds of jobs and which folders are allowed at all. Only changed on the server | A deliberate exception to P-04: a router that was taken over must not be able to give itself more rights |
+| Privileges | Agent without root, small helper with a fixed list of actions that checks every parameter itself | D-04 |
+
+`vanilla-server` conflicts with `vanilla-router`: both bring the package source and its key, and a router that switches itself off
+makes no sense.
+
+#### 3.13.2 Whoever is last turns off the light
+
+The server decides, not the router, because only the server sees everything that runs on it. It stays on as long as at least one
+reason exists:
+
+| Reason | Source | Notes |
+|---|---|---|
+| A job runs or is waiting for this server | agent, router | from stage 2 |
+| A program holds a lock | logind, inhibitors for `shutdown` with mode `block` | The lock vanishes when the program ends or crashes, unlike a lock file. Mode `delay` does not count, `unattended-upgrades` always holds such a lock |
+| Somebody is logged in, also through SSH | logind, sessions of class `user` | Needs `libpam-systemd`, otherwise logind sees nobody. Today's backups over SSH are covered by this without a change |
+| Files are open in a share | `smbstatus` | A mere connection or an open folder does not count: Windows keeps both for days |
+| Maintenance | package manager, ZFS scrub or resilver, RAID rebuild | |
+| The owner wants it | "Stay on until …" on the page, or `vr-server hold` | always with an end |
+
+- **Lock files:** a script that should keep the server on uses `systemd-inhibit --what=shutdown --mode=block <command>`. No directory
+  of our own with files that stay behind after a crash.
+- **Grace period:** 15 minutes without any reason, then the agent checks once more, tells the router and switches off.
+- **When in doubt, stay on:** if a source cannot be read, that is a reason to stay on (L-17).
+- **Which servers:** per server "only if the router switched it on" (default, as with backups today), "always when idle" or "never".
+- **Race:** work that arrives during the shutdown waits. The router repeats the wake packet until the server answers, as
+  `backup.reach` does today.
+- **The page names the reason** ("stays on: files are open on the share"), otherwise nobody understands why a server runs.
+- The agent reads the list of locks itself and does not rely on `systemctl poweroff` refusing. That refusal is only tested with
+  systemd 259.
+
+#### 3.13.3 Jobs (stage 2)
+
+A job is a program or a container image, plus folders, limits (CPU, memory, time) and optionally a schedule. vanilla-server knows
+nothing about the programs themselves, so builds, rendering, speech recognition or a language model all use the same way.
+
+- **The queue lives on the router** and survives a restart of either side. States: waiting, waking, running, done, failed, cancelled.
+- **Execution** as a transient systemd unit with its own user without rights, `NoNewPrivileges`, limits through cgroups and a time limit.
+  systemd keeps the log and cleans up. No scheduler of our own beyond "one after the other, or several if the limits allow it".
+- **Folders** only from the server's list, read-only unless marked otherwise. The folder with the backups can never be on it.
+- **Containers** need Docker or Podman, both from *universe*. They are optional and need a decision (Q-24, NF-09). Whoever reaches the
+  Docker socket is root, so only the helper talks to it, with a fixed set of options: no `--privileged`, no host network, no device
+  except those on the server's list.
+- **Submitting** through the page and `vrctl job`. A computer in the home network can use `vrctl` over SSH, an interface of its own
+  comes later if needed (Q-25).
+
+**First real job: building vanilla-router.** Tests and the `.deb` need no root and suit the first version. The image is harder:
+`mkosi` comes from *universe* and builds without root through user namespaces, which Ubuntu restricts by default
+(`kernel.apparmor_restrict_unprivileged_userns=1`), and VM tests need `/dev/kvm`. That needs a try before it is promised (T-M7-07).
+
+#### 3.13.4 Stages
+
+| Stage | Content | Useful on its own because |
+|---|---|---|
+| 1 | Package, pairing, page "Servers" with health, wake, switching off by itself | Servers no longer run for nothing, and no longer go off in the middle of work |
+| 2 | Jobs with queue, log, cancelling, limits and schedule | The workstation is relieved |
+| 3 | Backups use the new connection for waking and switching off, the data still goes through `rsync` over SSH (D-22). Snapshots that the router cannot delete | One place decides about power, and a router that was taken over cannot destroy the backups |
+| 4 | Templates for frequent jobs | Less knowledge needed |
+
+Independent of these: the boot medium for servers (3.13.5) and remote management (3.13.6), both asked for by the project owner on
+2026-12-27 and built.
+
+**Stage 1 contains**
+
+1. Package `vanilla-server` in the existing package source, with updates through `unattended-upgrades`.
+2. Pairing with a code, removing a server on the router or on the server.
+3. Page "Servers": on or off, reasons to stay on, load, memory, space, state of ZFS, btrfs and RAID, version, waiting updates. Data only
+   while the page is open, otherwise one report every few minutes (NF-07).
+4. Buttons: switch on, switch off (with a warning that names the reasons), stay on until.
+5. Switching off by itself as in 3.13.2.
+6. Command line: `vr-server status`, `vr-server hold`, `vrctl server`.
+
+**Stage 1 does not contain** jobs, containers, changes to existing backups, managing shares or packages of the server, other
+distributions. Remote management came afterwards, see 3.13.6.
+
+**Existing backup servers keep working unchanged.** If a paired server is also a backup server, the router leaves switching off to the
+agent. Without the package everything stays as it is.
+
+**Stage 1 is accepted when** these pass in VMs in an isolated network and then on one real server:
+
+- Woken by the router, idle: off after the grace period. Switched on by hand: stays on.
+- Each reason in 3.13.2 on its own keeps the server on, and it goes off after the reason is gone.
+- A program with a lock is killed: the lock is gone and the server goes off.
+- A backup runs longer than the grace period: the server stays on until it is done.
+- The router restarts or is unreachable: the server neither goes off wrongly nor stays on forever.
+- A server with an older version than the router, and the other way round, still work together.
+- An unknown key and an unknown action are refused.
+
+#### 3.13.5 Boot medium for servers
+
+An empty computer becomes a server without a full Ubuntu image and without network boot (project owner's decision, D-24). The medium is one
+small ISO: a signed Ubuntu kernel, busybox, a few tools from *main* and the assistant `vr-provision`, all running from memory. It
+starts with BIOS and with UEFI including Secure Boot, from a USB stick and as a (virtual) CD.
+
+1. Connection by DHCP on the first port with a cable. A wrong clock is corrected, otherwise no signature would be valid.
+2. Choice of the disk. Every disk shows what is on it, empty ones come first, "cancel" is preselected, and a second question names
+   the disk again. All other disks stay as they are. Nothing is installed without somebody at the screen.
+3. Download of Ubuntu's small base system (`ubuntu-base`), checked against Ubuntu's signature **before** the disk is touched. `apt` installs
+   the rest inside the new system: `ubuntu-server`, kernel, boot loader, `vanilla-server` from the medium.
+4. Connection with the router by the same code as always (3.13.1). It can also be done later.
+5. Name, address, user `admin` and a random password are shown once.
+
+Not included: software RAID, ZFS or encryption for the system disk, static addresses, Wi-Fi, other distributions.
+
+#### 3.13.6 Remote management (iLO, iDRAC and others)
+
+The router itself controls the remote management of servers: status, on, shut down, off, restart, and starting the boot medium from 3.13.5
+through the virtual drive. One driver for the standard **Redfish** covers HPE iLO 4 and newer, Dell iDRAC, Lenovo XCC, Supermicro, Fujitsu iRMC and
+others, with the exceptions that iLO 4 needs. **IPMI 2.0** covers older devices, but only switching on and off.
+
+- **Credentials** are typed by the owner on the page, stored like all secrets (0600, root) and only sent to an address in the home
+  network. With Redfish the certificate is pinned when the device is added, a change is refused. IPMI only with encryption, its
+  login is weak by design, which the page says.
+- **Medium:** the router downloads the ISO of its own version when it is needed first. The checksum is in the package, so the signature of
+  the package source covers it. Controllers fetch it from the router by plain HTTP, because they do not trust its certificate. It
+  contains no secrets.
+- **License:** some manufacturers allow the virtual drive only with a license (HPE: iLO Advanced). The page then says so, and the USB
+  stick remains.
+- If a remote management belongs to a paired server, waking that server uses it in addition to Wake-on-LAN.
+
+#### 3.13.7 Non-goals
+
+- No cluster manager. Nomad, Slurm and Kubernetes exist for work spread over many servers.
+- No configuration management for the server. It stays an ordinary Ubuntu Server that its owner looks after.
+- No virtual machines as a feature of their own, Proxmox does that well.
+- No access from the internet.
+
 ---
 
 ## 4. Requirements
@@ -722,6 +879,31 @@ New in 0.21 (D-18, Q-06). "Untested on radio" means: tested with unit tests, gol
 | F-WIFI-09 | MAY | Automatic channel selection and DFS channels (5 GHz, 52–144) | open: not offered, because they cannot be tested without hardware |
 | F-WIFI-10 | MAY | Wi-Fi 6 (802.11ax), guest network on its own SSID (with F-NET-10), several adapters at once | open |
 
+### 4.10 Servers (F-SRV)
+
+Concept in 3.13, decision D-23. Stage 1 is built, the later stages are not approved. Priorities apply within the stage.
+
+| ID | Prio | Requirement | Stage | Status |
+|---|---|---|---|---|
+| F-SRV-01 | MUST | Package `vanilla-server` for an existing Ubuntu Server 26.04, dependencies only from *main* (NF-09), from the signed package source (D-19) | 1 | done, real server open |
+| F-SRV-02 | MUST | Pairing with a compared code and pinned keys. The server opens no port | 1 | done, real server open |
+| F-SRV-03 | MUST | The server switches itself off when no reason to stay on exists (3.13.2). If a source cannot be read, it stays on | 1 | done, real server open |
+| F-SRV-04 | MUST | The page shows why a server stays on | 1 | done, real server open |
+| F-SRV-05 | MUST | Existing backup servers keep working without the package and without a new setup (F-UPD-08) | 1 | done |
+| F-SRV-06 | MUST | What the router may do on a server is limited on the server, the router cannot extend it | 1 | done, real server open |
+| F-SRV-07 | SHOULD | Health of the server: load, memory, space, state of the disks and pools, waiting updates | 1 | done, real server open |
+| F-SRV-08 | SHOULD | "Stay on until" on the page and on the command line | 1 | done, real server open |
+| F-SRV-09 | MUST | Jobs with a queue on the router, log, cancelling, limits for CPU, memory and time | 2 | open |
+| F-SRV-10 | MUST | Jobs run without root and cannot reach the backups | 2 | open |
+| F-SRV-11 | SHOULD | Jobs on a schedule, missed ones are made up for | 2 | open |
+| F-SRV-12 | SHOULD | Jobs as containers (Q-24) | 2 | open |
+| F-SRV-13 | SHOULD | Snapshots of the backups that the router cannot delete | 3 | open |
+| F-SRV-14 | MAY | Templates for frequent jobs | 4 | open |
+| F-SRV-15 | MUST | Small boot medium that installs Ubuntu Server and vanilla-server from the internet on an empty computer, BIOS and UEFI with Secure Boot (3.13.5) | 1 | done in VMs, real server open |
+| F-SRV-16 | MUST | Nothing is written before the disk is confirmed, every disk shows its content, only software signed by Ubuntu or from the medium gets installed | 1 | done |
+| F-SRV-17 | MUST | Remote management through Redfish and IPMI: status, on, shut down, off, restart (3.13.6) | 1 | done against simulators, real devices open |
+| F-SRV-18 | SHOULD | Start the boot medium through the virtual drive of the remote management | 1 | done against simulators, real devices open |
+
 ---
 
 ## 5. Decisions
@@ -750,6 +932,9 @@ New in 0.21 (D-18, Q-06). "Untested on radio" means: tested with unit tests, gol
 | D-20 | **Samba and Docker are part of the image** (owner, 2026-11-09), instead of later extensions (F-ADD). Samba from main, off by default. Docker from universe, limited by an apt pin to its own packages (`packaging/docker`, `test/universe-allow.txt`), with `iptables: false` so that the firewall stays ours | The owner's router is also the household's NAS and runs containers |
 | D-21 | **Physical ports have roles** (owner, 2026-11-09): the web interface shows WAN, LAN or not used per port, the names wan0 and lanp* stay internal. Changing a role renames the running ports (`internal/apply/links.go`) with the usual confirmation and rollback, since a restart would lose the rollback timer. A second internet connection (F-NET-11) becomes one more role. |
 | D-22 | **Backups are plain folders, copied with `rsync` over SSH** (2026-12-27), not a restic repository. One folder per version, unchanged files are hard links. A server needs only `rsync` and an SSH server, both in *main*, and every file can be read without vanilla-router. The price: the backups are **not encrypted on the server**, so it has to be as trustworthy as the router. The recovery file, which holds the keys, is encrypted | The owner wants to restore after a failure with few clicks and has two servers of their own. A format of our own or a lost repository password would be one more thing that can fail then |
+| D-23 | **Servers decide themselves when to switch off, with a small optional package `vanilla-server`** (owner approved stage 1 on 2026-12-27, 3.13). Agent without root, helper with three actions (look, hold, switch off). The server connects to the router with the pairing and pinned keys of the access points (`internal/link`). Locks through `systemd-inhibit`, no lock files of our own | Only the server sees what runs on it. A lock file stays behind after a crash, an inhibitor does not. The router cannot override `/etc/vanilla-server/config.json`, so a router that was taken over cannot switch off a server whose owner forbids it. Backup servers without the package keep working as before (F-UPD-08) |
+| D-24 | **The boot medium for servers is a small Linux that downloads Ubuntu Server** (3.13.5). No network boot, no full Ubuntu image. Built from single packages of *main* without mkosi | Project owner's decision on 2026-12-27. About 70 MB instead of 3 GB, always the current packages, and small enough for the virtual drive of a remote management |
+| D-25 | **Own drivers for Redfish and IPMI 2.0** in Go instead of `ipmitool` or vendor tools (3.13.6) | `ipmitool` is in *universe* (NF-09), vendor tools are not free. Only a small part of both standards is needed |
 
 ---
 
@@ -779,6 +964,10 @@ New in 0.21 (D-18, Q-06). "Untested on radio" means: tested with unit tests, gol
 | Q-20 | Reporting channel for security issues (SECURITY.md) | own address with PGP · the platform's reporting feature ("private vulnerability reporting") · both | done (2026-11-05): GitHub's reporting feature ("Private vulnerability reporting"), linked in SECURITY.md. An address of our own can be added later |
 | Q-21 | The boot stick's build uses *universe*, because mkosi's default initrd needs `systemd-repart`. Is that acceptable? | accept for the stick only (it is not a long-lived system, no security updates apply to it) · own initrd from *main* (more work) | accept for the stick only, the target system stays *main* (NF-09). Decision by the project owner open |
 | Q-22 | How does vanilla-router update itself (F-UPD-04)? | own signed apt repository (GitHub Pages or own server) · download of the `.deb` by an own updater · A/B images | decided on 2026-11-08: signed apt repository, see D-19 |
+| Q-23 | Servers that do more than backups (processing jobs): who switches a server off, and should the router set servers up ("provision" them)? Owner's idea, 2026-12-27: whoever is last turns off the light | Finding: a job can already hold a lock with `systemd-inhibit --what=shutdown --mode=block`. systemd 259 then refuses the router's `systemctl poweroff`, and the lock goes away by itself when the job ends or crashes (tested on a real server). Missing: nobody switches the server off once the last lock is gone, and the page shows the refusal only as a warning. Options: the router asks again later · a small optional service on the server, set up by the router · a general page "Servers" with tasks (backup, processing) | concept in 3.13: a small optional package on the server that decides itself, and a general page "Servers". **Decided 2026-12-27:** scope of stage 1 approved (D-23) |
+| Q-24 | Container engine for jobs on servers (F-SRV-12)? | Docker · Podman · no containers, only programs | Docker, optional and pinned as on the router (D-20). Both come from *universe*, so neither avoids an exception to NF-09. Jobs without containers work without it. Needed before stage 2 |
+| Q-25 | Who may submit jobs? | page and `vrctl` over SSH · additionally an interface with a token per computer | start with page and `vrctl`, see whether that is enough. Needed before stage 2 |
+| Q-26 | Should the router's boot stick also become a small Linux that downloads Ubuntu (owner's wish of 2026-12-27)? | download everything while installing · keep the base system on the stick (D-17) | conflicts with D-17: PPPoE credentials are only entered in the web interface, so such a line has no internet while installing. Decision by the project owner open |
 
 ---
 
@@ -793,6 +982,7 @@ New in 0.21 (D-18, Q-06). "Untested on radio" means: tested with unit tests, gol
 | M4 | Non-expert flow | web interface on `config.json`, stick creator for Windows (3.12), shortened assistant (3.9.2), setup mode with internet access (F-UI-08) | a test person without Linux knowledge manages the whole way from download to "internet works" without help |
 | M5 | Updates and rollback | snapshots, health check, automatic rollback | a deliberately broken update is rolled back automatically |
 | M6 | Hardware and beta | test matrix of real devices, documentation, first public version | ≥ 5 device models tested, documentation for non-experts exists |
+| M7 | Servers (3.13, stage 1 approved) | package `vanilla-server`, page "Servers", switching off by itself, later jobs | acceptance list of stage 1 in 3.13.4 passes in VMs and on a real server |
 
 ### 7.1 Tasks for M1
 
@@ -860,6 +1050,23 @@ The order is chosen so that each step only needs the result of the previous one.
    restarts, GRUB takes the snapshot, afterwards the old state runs and stays after another restart.
 8. **Wi-Fi** (F-WIFI, needs a Wi-Fi adapter, a Hyper-V VM has none): the page appears, "Download Wi-Fi software" works and `apt-cache policy` shows only `hostapd` from *universe*. Switch on with 2.4 GHz → a phone connects with WPA2 and with WPA3, gets an address from the home network, appears in the list of devices, reaches the internet and a device on a cable, and a device block applies to it. 5 GHz with 80 MHz. Wrong channel for the country → error message and the old state. Change the password without confirming → the old one is back after 5 minutes. Reboot → the access point comes up by itself. Check whether the hardening of `vr-hostapd.service` is too tight.
 
+### 7.4 Tasks for servers (M7)
+
+Only stage 1 is approved.
+
+| ID | Task | Stage | Status |
+|---|---|---|---|
+| T-M7-01 | Generalize pairing and connection of the access points so that servers can use them, access points stay unchanged | 1 | done |
+| T-M7-02 | `cmd/vr-server`: agent and helper, reasons to stay on with tests for each source, grace period | 1 | done |
+| T-M7-03 | Package `vanilla-server`, units with hardening, entry in the package source, install and update test in a container | 1 | done, `test/repo/test-repo.sh` |
+| T-M7-04 | Block `servers` in `config.json`, helper actions, `vrctl server`, page "Servers", German texts | 1 | done |
+| T-M7-05 | Leave switching off to the agent when a backup server is paired | 1 | done |
+| T-M7-06 | VM tests for the acceptance list in 3.13.4, then one real server | 1 | VMs done, real server open |
+| T-M7-07 | Try: build the image and run VM tests as a job without root. Result decides about the first template | 2 | open |
+| T-M7-08 | Queue, execution, log, limits, schedule | 2 | open |
+| T-M7-09 | Boot medium for servers: `image/build-server.sh`, `cmd/vr-provision`, `internal/provision`, installation in VMs with BIOS and UEFI | 1 | VMs done, real server open |
+| T-M7-10 | Remote management: `internal/bmc`, page, medium through the router | 1 | simulators done, real iLO open |
+
 ---
 
 ## 8. Test strategy
@@ -896,6 +1103,9 @@ The order is chosen so that each step only needs the result of the previous one.
 | R-08 | SmartScreen or virus scanners warn about the stick creator, non-experts give up | code signing (Q-17), reproducible build, checksums on the download page, instructions with screenshots |
 | R-09 | The computer does not start from the stick (boot order, Secure Boot, old BIOS computers) | note on boot menu keys (F-STICK-10), shim for Secure Boot (Q-16), list of tested devices |
 | R-10 | Wi-Fi adapters differ widely: many built-in cards refuse an access point on 5 GHz or do not support it at all, and nothing here has run on a real radio yet | The page shows what the adapter reports (`iw phy`), a failed start rolls back with the message from `hostapd`, external access points stay the recommended way for good coverage |
+| R-11 | A server switches itself off in the middle of work that nobody announced | Several independent reasons to stay on, grace period, stays on when in doubt, default "only if the router switched it on", locks through `systemd-inhibit` (3.13.2) |
+| R-12 | Whoever takes over the router also gets the servers | Limits are set on the server, fixed list of actions, jobs without root, snapshots of the backups that the router cannot delete (F-SRV-06, F-SRV-10, F-SRV-13). Until stage 3 the router can delete its own backups |
+| R-13 | A second product ties up the work that the router needs | Stages that are useful on their own, stop after each one, non-goals in 3.13.5 |
 
 ---
 
@@ -994,3 +1204,6 @@ Research from 2026-11-04. Forums are marked as such and must be confirmed in the
 | 0.22 | 2026-11-06 | D-17 small base system, P-07 adjusted, Q-22 stays open. Found by inspecting the installed system: `dnsmasq` did not start (CAP_DAC_OVERRIDE for the lease file), the target system had no package sources, so no security updates (F-SEC-05), and no initrd without `ubuntu-server`. Snapshot before the online step, the confirmed start after it and, through a power cut during an attempt, a real rollback worked in the VM (T-M5-01, T-M5-02). A rollback would have taken the password with it, so `/etc/vanilla-router` and `/var/lib/vanilla-router` got subvolumes of their own (F-UPD-08). L-22, L-23 |
 | 0.23 | 2026-11-08 | D-19 own signed apt repository (Q-22 decided, F-UPD-04 built), `packaging/repo/`, `test/repo/test-repo.sh`. Restart of the services after a package update |
 | 0.24 | 2026-12-27 | Backup servers: F-ADD-03 built, D-22, T-M4-10. `rsync` and `openssh-client` are part of the image |
+| 0.25 | 2026-12-27 | Concept for servers that do more than backups: 3.13, F-SRV, M7 with tasks (7.4), Q-23 with a tendency, Q-24 and Q-25 new, R-11 to R-13. Proposal only, nothing approved or built |
+| 0.26 | 2026-12-27 | Stage 1 of the servers approved and built: D-23, F-SRV-01 to F-SRV-08, T-M7-01 to T-M7-05, acceptance in VMs. Found on the way: without `libpam-systemd` logins stay invisible, so the package depends on it |
+| 0.27 | 2026-12-27 | Boot medium for servers (3.13.5, D-24) and remote management through Redfish and IPMI (3.13.6, D-25) built: F-SRV-15 to F-SRV-18, T-M7-09, T-M7-10. Q-26 new: the same for the router's stick |

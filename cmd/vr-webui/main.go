@@ -317,7 +317,14 @@ func serveRedirect(addr string, ni netInfo) error {
 		}
 		http.Redirect(w, r, "https://"+host+"/", http.StatusMovedPermanently)
 	})
-	return (&http.Server{Handler: h, ReadHeaderTimeout: 5 * time.Second}).Serve(ln)
+	mux := http.NewServeMux()
+	mux.Handle("/", h)
+	// The boot medium for servers, for the virtual drive of an iLO or iDRAC. It is public and contains no secrets.
+	mux.HandleFunc("GET "+helper.MediumPath, func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/octet-stream")
+		http.ServeFile(w, r, helper.MediumFile)
+	})
+	return (&http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}).Serve(ln)
 }
 
 func cmdHelper(args []string) error {

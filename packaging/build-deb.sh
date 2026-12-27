@@ -29,6 +29,17 @@ install -Dm644 packaging/sysusers.d/vanilla-router.conf "$STAGE/usr/lib/sysusers
 install -Dm644 packaging/sysctl.d/90-vr-ping.conf "$STAGE/usr/lib/sysctl.d/90-vr-ping.conf"
 install -Dm644 packaging/tmpfiles.d/vanilla-router.conf "$STAGE/usr/lib/tmpfiles.d/vanilla-router.conf"
 install -Dm644 LICENSE "$STAGE/usr/share/doc/vanilla-router/copyright"
+# The boot medium for servers (image/build-server.sh) is not in the package. The router downloads it when it is needed and
+# checks it with this checksum, which the signature of the package source covers.
+MEDIUM=dist/vanilla-server-$VERSION.iso
+if [ -f "$MEDIUM" ]; then
+	mkdir -p "$STAGE/usr/share/vanilla-router"
+	printf '{"url": "https://github.com/jacob3141/vanilla-router/releases/download/v%s/vanilla-server-%s.iso", "sha256": "%s", "size": %s}\n' \
+		"$VERSION" "$VERSION" "$(sha256sum "$MEDIUM" | cut -d' ' -f1)" "$(stat -c %s "$MEDIUM")" >"$STAGE/usr/share/vanilla-router/server-medium.json"
+	chmod 644 "$STAGE/usr/share/vanilla-router/server-medium.json"
+else
+	echo "note: $MEDIUM is missing, this package cannot start servers from the boot medium" >&2
+fi
 # Docker comes from universe (D-20), limited to its own packages. Its configuration keeps the firewall ours.
 install -Dm644 packaging/docker/daemon.json "$STAGE/etc/docker/daemon.json"
 install -Dm644 packaging/docker/vr-docker.sources "$STAGE/etc/apt/sources.list.d/vr-docker.sources"

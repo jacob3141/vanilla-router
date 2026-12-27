@@ -142,7 +142,7 @@ code, .mono { font-family: var(--mono); font-size: 12.5px; }
 /* --- Components ------------------------------------------------------------ */
 .grid { display: grid; gap: 16px; }
 .grid.cols-4 { grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); }
-.grid.cols-2 { grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); }
+.grid.cols-2 { grid-template-columns: repeat(auto-fit, minmax(min(340px, 100%), 1fr)); }
 .span-2 { grid-column: span 2; }
 @media (max-width: 760px) { .span-2 { grid-column: auto; } }
 

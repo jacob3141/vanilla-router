@@ -19,6 +19,7 @@ import (
 
 	"vanilla-router/internal/apply"
 	"vanilla-router/internal/config"
+	"vanilla-router/internal/servers"
 )
 
 // Engine runs the jobs. It runs as root in a unit of its own (vrctl backup), so that neither an update of the web
@@ -26,7 +27,8 @@ import (
 type Engine struct {
 	Store   Store
 	Secrets string
-	Version string // of the software
+	Version string        // of the software
+	Servers servers.Store // what the servers with vanilla-server reported, default servers.StateDir
 	Log     func(format string, args ...any)
 
 	cfg    *config.Config
@@ -154,6 +156,9 @@ func (e *Engine) withServer(ctx context.Context, srv config.BackupServer, off bo
 }
 
 func (e *Engine) reach(ctx context.Context, srv config.BackupServer) (string, error) {
+	if err := e.waitGoing(ctx, srv); err != nil {
+		return "", err
+	}
 	if addr, ok := Find(ctx, srv); ok {
 		return addr, nil
 	}
@@ -161,6 +166,7 @@ func (e *Engine) reach(ctx context.Context, srv config.BackupServer) (string, er
 		return "", errors.New("The server is not reachable. Is it switched on?")
 	}
 	e.phase("Switching the server on and waiting for it")
+	e.markWaking(srv)
 	end := time.Now().Add(wakeTimeout)
 	for next := time.Now(); time.Now().Before(end); {
 		if !time.Now().Before(next) {
@@ -183,6 +189,11 @@ func (e *Engine) reach(ctx context.Context, srv config.BackupServer) (string, er
 }
 
 func (e *Engine) powerOff(ctx context.Context, r *Remote) {
+	if x := e.cfg.ServerByMAC(r.Srv.MAC); x != nil && Managed(e.serverStore(), *x, time.Now()) {
+		e.logf("The server switches itself off when nothing needs it any more")
+		e.Store.Update(r.Srv.ID, func(st *State) { st.Woken = time.Time{} })
+		return
+	}
 	woken := e.Store.Load(r.Srv.ID).Woken
 	if r.Srv.Shutdown == config.ShutdownNever || r.Srv.Shutdown == config.ShutdownWoken && (woken.IsZero() || time.Since(woken) > 48*time.Hour) {
 		return

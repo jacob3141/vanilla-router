@@ -16,10 +16,15 @@ REPO=$1 KEY=$2; shift 2
 if [ -t 0 ]; then export GPG_TTY=$(tty); fi
 SUITE=stable
 
-mkdir -p "$REPO/pool/main/v/vanilla-router" "$REPO/dists/$SUITE/main/binary-amd64"
+mkdir -p "$REPO/dists/$SUITE/main/binary-amd64"
 for deb in "$@"; do
-	[ "$(dpkg-deb -f "$deb" Package)" = vanilla-router ] || { echo "not a vanilla-router package: $deb" >&2; exit 1; }
-	cp --update=none "$deb" "$REPO/pool/main/v/vanilla-router/"
+	name=$(dpkg-deb -f "$deb" Package)
+	case "$name" in
+	vanilla-router | vanilla-server) ;;
+	*) echo "not a package of vanilla-router: $deb" >&2; exit 1 ;;
+	esac
+	mkdir -p "$REPO/pool/main/v/$name"
+	cp --update=none "$deb" "$REPO/pool/main/v/$name/"
 done
 
 cd "$REPO"
@@ -41,4 +46,4 @@ gpg --batch --yes --local-user "$KEY" --digest-algo SHA512 -abs -o "dists/$SUITE
 # GitHub Pages would otherwise treat folders with an underscore as Jekyll files
 touch .nojekyll
 echo "repository ready: $REPO"
-awk '/^Version:/ {print "  " $2}' "dists/$SUITE/main/binary-amd64/Packages" | sort -V
+awk '/^Package:/ {p = $2} /^Version:/ {print "  " p, $2}' "dists/$SUITE/main/binary-amd64/Packages" | sort -V

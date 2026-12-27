@@ -128,6 +128,7 @@ func (s *Server) handleHints(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	s.backupHints(r, add)
+	s.serverHints(r, add)
 	var audit *struct {
 		Time   time.Time `json:"time"`
 		Checks []struct {

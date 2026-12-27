@@ -28,7 +28,7 @@ command -v apt-cache >/dev/null || { echo "  apt-cache is missing, skipped"; exi
 export LC_ALL=C # apt otherwise translates "Depends:" and the evaluation finds nothing
 . /etc/os-release
 echo "  checked against: $PRETTY_NAME"
-mapfile -t roots < <(cat image/packages*.txt | grep -v '^\s*#' | awk 'NF {print $1}' | sort -u)
+mapfile -t roots < <(cat image/packages*.txt packaging/server/packages.txt | grep -v '^\s*#' | awk 'NF {print $1}' | sort -u)
 mapfile -t allow < <(grep -v '^\s*#' test/universe-allow.txt | awk 'NF {print $1}')
 
 bad=0

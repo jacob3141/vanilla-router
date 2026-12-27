@@ -1,0 +1,6 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Dependencies of the package vanilla-server (packaging/build-server-deb.sh), only from Ubuntu main (NF-09).
+ethtool              # Wake-on-LAN
+libpam-systemd       # without it logind does not know who is signed in, and the server would switch off under them
+systemd              # locks, sessions, switching off
+unattended-upgrades  # updates of vanilla-server like Ubuntu's own

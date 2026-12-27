@@ -27,6 +27,7 @@ the IDs instead of repeating them.
 15. [Status: what has been tested for real](#15-status-what-has-been-tested-for-real)
 16. [Wi-Fi access point](#16-wi-fi-access-point)
 17. [Backup servers](#17-backup-servers)
+18. [Servers](#18-servers)
 
 ## 1. The idea in five sentences
 
@@ -80,8 +81,10 @@ All programs are under `cmd/`. Each is a single static binary.
 
 | Program | Runs where, as whom | Purpose |
 |---|---|---|
-| `vrctl` | router, root | Command line for the configuration: `validate`, `render`, `apply`, `confirm`, `rollback`, `status`, `default`, `secret`, `setup`, `firewall-load`, `snapshot`, `health`, `backup`. See the top of [cmd/vrctl/main.go](../cmd/vrctl/main.go) |
+| `vrctl` | router, root | Command line for the configuration: `validate`, `render`, `apply`, `confirm`, `rollback`, `status`, `default`, `secret`, `setup`, `firewall-load`, `snapshot`, `health`, `backup`, `server`. See the top of [cmd/vrctl/main.go](../cmd/vrctl/main.go) |
 | `vr-webui` | router | Web interface with the subcommands `serve` (user `vr-webui`), `helper` (root), `prepare` (root, before start), `files` (owner of the share), `setup-code`, `set-password`. See [section 5](#5-web-interface-three-processes-three-sets-of-rights) |
+| `vr-server` | servers in the home network | Package `vanilla-server`: `run` (user `vr-server`), `helper` (root), and for people `status`, `hold`, `pair`, `unpair`. See [section 18](#18-servers) |
+| `vr-provision` | boot medium for servers | Assistant that installs Ubuntu Server and vanilla-server, see [section 18](#18-servers) |
 | `vr-install` | boot stick, root, tty1 | Installation assistant. Arrow keys and Enter only. `--dry-run` for a dry run without writing, `--unattended plan.json` for automated tests |
 | `vr-detect` | router or stick, root | Demo of WAN detection, `-list` only shows the ports (no privileges, sends nothing) |
 | `vr-stick` | Windows, administrator | Stick creator (Win32 window). Only a note on other systems |
@@ -305,7 +308,9 @@ vr-install ────▶ install ──▶ apply, gen, disk, config
 vr-webui serve ▶ api ──▶ auth, sys, conf, i18n, helper (client only)
 vr-webui helper▶ helper ──▶ apply, gen, conf, i18n ──▶ config
 vr-webui files ▶ files
-vrctl, helper ─▶ backup ──▶ apply, config, sys
+vrctl, helper ─▶ backup ──▶ apply, config, servers, sys
+vr-webui apd ──▶ apd ──▶ helper (client only), pairing, servers
+vr-server ─────▶ srvagent ──▶ link ──▶ apd (types), pairing
 vr-stick ──────▶ manifest, stickwrite, windisk, windefaults, stick   (winres, logo through go generate)
 ```
 
@@ -320,6 +325,11 @@ finds the consequences with `grep -rln '"vanilla-router/internal/config"'`.
 | `conf` | translation API ↔ `config.json` | through `helper` |
 | `backup` | backing up and restoring over SSH, schedule, recovery file, see [section 17](#17-backup-servers) | unit; the whole way in VMs by hand |
 | `helper` | privileged actions | dry run |
+| `servers` | what router and servers tell each other, and the state per server, see [section 18](#18-servers) | unit |
+| `srvagent` | agent and helper of `vr-server` | unit; pairing, reports and buttons against a real helper and `vr-apd` in a dry run |
+| `bmc` | remote management: Redfish and IPMI 2.0 | unit with simulated controllers, IPMI against OpenIPMI's simulator (`test/bmc/ipmi-sim.sh`) |
+| `provision` | installs Ubuntu Server from the boot medium | unit with a fake system, whole run in VMs |
+| `link` | pairing and connection to the router, for access points and servers | through `apagent` and `srvagent` |
 | `api` | HTTP, middleware, endpoints | `httptest` |
 | `auth` | password, sessions, login throttle | unit |
 | `sys` | values from `/proc`, leases, history, online monitor, native ICMP, Wi-Fi adapters and `iw` output | fake files |
@@ -349,6 +359,7 @@ finds the consequences with `grep -rln '"vanilla-router/internal/config"'`.
 | `/etc/vanilla-router/secrets/backup-<server>` | private SSH key for a backup server |
 | `/var/lib/vanilla-router/backup/` | result of the last backups and the list of versions per server |
 | `/run/vr-backup/` | running job, lock |
+| `/var/lib/vanilla-router/servers/` | last report per server, whether the router switched it on, "stay on until" |
 | `/run/vr-webui/helper.sock` | socket of the helper |
 
 | Unit | Purpose |
@@ -376,6 +387,7 @@ snapd …) is not removed, but turned off once by `vrctl setup` (D-12, PLAN.md 3
 | Web interface → root | web server without root, helper with a fixed list of actions, `SO_PEERCRED`, each action checks for itself (D-04) |
 | Operating errors | checking before applying, generations, rollback timer, health check |
 | Broken update | snapshot and automatic rollback (section 8) |
+| Router → servers | a server opens no port, pinned keys on both sides, three privileged actions, `/etc/vanilla-server/config.json` on the server has the last word |
 | Supply chain | Go standard library only, no npm packages, Ubuntu *main* (NF-09) |
 | Stick creator | signed manifest, verification before writing, USB drives only |
 
@@ -427,7 +439,10 @@ Honestly: not much yet. The exact status per task is in PLAN.md 7.
 | DHCP and DNS on the installed router | offer seen by a network-boot client in the VM; no complete lease yet |
 | Rollback after a **broken** update, PPPoE on a real line | **untested**, test plan in PLAN.md 7.3 |
 | Wi-Fi access point | unit tests, golden files, the real `hostapd` reads the generated files, apt pinning, page against the test instance with a simulated adapter. **Never run with a real radio**, see section 16 |
-| Backup servers | whole way in isolated KVM VMs (2026-12-27): wake, back up, cancel, continue, restore on the same router and on another one with other ports, home network and account numbers; files, owners, attributes and container settings compared. The wake packet was real, the network card that reacts to it was simulated. **Not yet with real servers** |
+| Backup servers | whole way in isolated KVM VMs (2026-12-27): wake, back up, cancel, continue, restore on the same router and on another one with other ports, home network and account numbers; files, owners, attributes and container settings compared. The wake packet was real, the network card that reacts to it was simulated. Since then also two real servers were backed up. Restoring from them is **untested** |
+| Servers (`vanilla-server`) | in isolated KVM VMs (2026-12-27): setup command, pairing, every reason to stay on, waking, switching off by itself and by button, update, removal, router failure, a backup longer than the grace period. The network card that reacts to the wake packet was simulated. ZFS and RAID only with recorded output. **Not yet on a real server** |
+| Boot medium for servers | in KVM VMs (2026-12-27): installation from the internet up to the paired server, with BIOS from a USB stick and with UEFI and Secure Boot from a CD. **Not yet on real hardware** |
+| Remote management | simulated controllers modelled on iLO 4 and the Redfish standard, IPMI against an independent simulator. **Not yet with a real iLO or iDRAC** |
 
 ## 16. Wi-Fi access point
 
@@ -511,3 +526,62 @@ off, and account numbers are converted. Files that are not in the backup stay. C
 **Recovery file:** a new router does not know the servers. The file contains them with their keys, encrypted with a password
 (AES-256-GCM, PBKDF2 with 600,000 rounds). After reading it, the schedule stays off until the settings are restored, so that an empty
 router does not push out good versions.
+
+## 18. Servers
+
+A server in the home network with the package `vanilla-server` is switched on by the router and switches itself off when nothing
+needs it any more (PLAN.md 3.13, D-23). The code is in [internal/srvagent](../internal/srvagent), what both sides exchange in
+[internal/servers](../internal/servers/servers.go).
+
+```
+router                                                    server
+page, vrctl server ─▶ helper (servers.*)                  vr-server run     user vr-server, no rights
+                        │ config.json "servers"             │  reasons to stay on, grace period, health
+                        │ srv.*                             │      Unix socket, SO_PEERCRED
+                      vr-apd :7443 ◀══ TLS, pinned keys ════╡      ▼
+                                       GET  orders (waits)   vr-server helper  root: look, hold, poweroff
+                                       POST report
+```
+
+- **Pairing:** the setup command from the page installs the package from the router's own package source, then `vr-server pair` shows a
+  code that has to be the same on the page. The six digits come from both keys and two random values, as with access points.
+- **Orders** (router → server): when it may switch off, grace period, whether the router switched on *this* start (compared by
+  boot ID), whether a backup is running, "stay on until", the button. The answer comes as soon as something changes, otherwise after
+  a while. The last orders are kept on the server for the time when the router is away.
+- **Report** (server → router): reasons, health, seconds until switching off. On every change and every few minutes, every few seconds
+  while the page is open.
+- **Switching off:** no reason for the whole grace period, then a second look at all sources, then an announcement to the router. The router
+  objects with 409 if a backup started just then. If it does not answer, the server switches off anyway: nothing needs it.
+- **Unreadable means stay on.** Every source that fails to answer or answers something unknown becomes the reason "could not be checked".
+- **A silent router** counts as needing the server for one more hour at most, so that a router that restarts can continue its backup and
+  one that is gone does not keep the server on forever.
+- **Removed on the router:** after three refusals the server forgets the router and stays on from then on.
+- **Backup servers:** if a backup server is also a paired server (same MAC address) and has reported recently, the backup leaves switching off
+  to it. In every other case it does what section 17 says.
+- **A script** keeps the server on with `systemd-inhibit --what=shutdown --mode=block <command>`.
+
+| On the server | Content |
+|---|---|
+| `/etc/vanilla-server/config.json` | `allow_poweroff`: whether vanilla-server may switch this computer off at all. Unreadable means no |
+| `/var/lib/vanilla-server/` | own key, router's key, last orders (user `vr-server`, 0700) |
+| `/run/vr-server/status.json` | what `vr-server status` shows |
+| `/run/vr-server-helper/` | socket of the helper, "stay on until" from the command line |
+
+### Boot medium for servers
+
+[image/build-server.sh](../image/build-server.sh) builds one ISO from single Ubuntu packages, without root and without mkosi: kernel, busybox, the
+drivers for network and disks with their firmware, and [cmd/vr-provision](../cmd/vr-provision/main.go). Everything runs from memory
+(`image/server/rootfs/init` → busybox `init` → `coldplug.sh` loads drivers → `vr-provision`). The installation itself is
+[internal/provision](../internal/provision/provision.go): the base system is downloaded and its signature checked before the disk is touched, then
+`apt` completes it in a chroot. `vr-server pair` runs in the same chroot, so the server is connected before its first start.
+
+### Remote management
+
+[internal/bmc](../internal/bmc) has one interface with two drivers. `redfish.go` follows the links of the controller instead of assuming
+paths, and never leaves its address, so a manipulated answer cannot send the password elsewhere. `ipmi.go` is the part of IPMI 2.0
+needed for the power state, with cipher suite 17 or 3. The helper ([internal/helper/bmc.go](../internal/helper/bmc.go)) holds the
+passwords (`secrets/bmc-<id>`) and tests a login before saving it.
+
+"Install Ubuntu Server": the helper downloads the ISO named in `/usr/share/vanilla-router/server-medium.json` (written by `build-deb.sh`, so
+the package signature covers the checksum) to `/var/cache/vanilla-router/`, `vr-webui` serves it on port 80 as `/vanilla-server.iso`, the
+controller inserts it, boots from it once and is started or restarted.

@@ -50,6 +50,7 @@ to reach installed routers. Get the latest one from the
 | Automatic rollback after a failed update | only tested with a simulated system |
 | File share (Samba) and Docker | part of the image, with container management in the web interface. The file share is off until you switch it on in Settings |
 | Backups | settings, file share and containers to your own Linux servers, in versions and on schedule. The router wakes a server by Wake-on-LAN and shuts it down again. A new router restores everything with a recovery file |
+| Servers | an optional package for your own Ubuntu servers: the router wakes them and shows how they are doing, they switch themselves off when nothing needs them. A 70 MB boot medium installs Ubuntu Server on an empty one, and the router controls iLO, iDRAC and other remote managements. Only tested in virtual machines and with simulators so far |
 | SSH | off until you switch it on in Settings, with keys only |
 | Several access points, guest networks | **never run on a real radio**, see [docs/webui-sdn-log.md](docs/webui-sdn-log.md) |
 

@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
-# Connection to the access points (docs/sdn-concept.md 4.5). No root and no secrets on disk: everything goes through the
-# fixed actions ap.* of the helper. The firewall limits the port to the home network.
+# Connection to the access points and servers (docs/sdn-concept.md 4.5). No root and no secrets on disk: everything goes through the
+# fixed actions ap.* and srv.* of the helper. The firewall limits the port to the home network.
 [Unit]
 Description=vanilla-router access point service
 After=network.target vr-webui-helper.service

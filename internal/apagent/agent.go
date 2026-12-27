@@ -9,12 +9,9 @@ import (
 	"bytes"
 	"context"
 	"crypto/ed25519"
-	"crypto/tls"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -29,7 +26,7 @@ import (
 	"vanilla-router/internal/apd"
 	"vanilla-router/internal/config"
 	"vanilla-router/internal/gen"
-	"vanilla-router/internal/pairing"
+	"vanilla-router/internal/link"
 )
 
 // DefaultDir is the agent's state on an AP: its key, the router's key and the current and previous bundle (0700).
@@ -61,9 +58,8 @@ type Agent struct {
 	Settle        time.Duration // time the radios get before the health check, default 10 s
 	RollbackAfter time.Duration // deadline of the timer, default 3 min
 
-	mu     sync.Mutex
-	seen   ed25519.PublicKey // the router's key during pairing
-	router string            // the address that answered last
+	once sync.Once
+	link *link.Peer
 }
 
 // ErrRevoked ends the work of an AP the router no longer knows. Run starts over with pairing.
@@ -96,212 +92,39 @@ func (a *Agent) show(s string) {
 	}
 }
 
-// key returns this AP's identity and creates it on first use.
-func (a *Agent) key() (ed25519.PrivateKey, error) {
-	p := filepath.Join(a.dir(), "key")
-	if b, err := os.ReadFile(p); err == nil {
-		seed, err := hex.DecodeString(strings.TrimSpace(string(b)))
-		if err != nil || len(seed) != ed25519.SeedSize {
-			return nil, fmt.Errorf("%s is damaged", p)
-		}
-		return ed25519.NewKeyFromSeed(seed), nil
-	}
-	_, priv, err := pairing.NewKey()
-	if err != nil {
-		return nil, err
-	}
-	if err := os.MkdirAll(a.dir(), 0o700); err != nil {
-		return nil, err
-	}
-	return priv, config.WriteFileAtomic(p, []byte(hex.EncodeToString(priv.Seed())+"\n"), 0o600)
+// peer is the part of the connection an AP shares with servers.
+func (a *Agent) peer() *link.Peer {
+	a.once.Do(func() { a.link = &link.Peer{Dir: a.dir(), Routers: a.Routers, Show: a.show} })
+	return a.link
 }
 
-func (a *Agent) routerKey() ed25519.PublicKey {
-	b, err := os.ReadFile(filepath.Join(a.dir(), "router.pub"))
-	if err != nil {
-		return nil
-	}
-	k, err := pairing.ParseKey(strings.TrimSpace(string(b)))
-	if err != nil {
-		return nil
-	}
-	return k
-}
+func (a *Agent) key() (ed25519.PrivateKey, error) { return a.peer().Key() }
 
-// client talks TLS 1.3. With pin set only that key is accepted, without it the key is remembered for the code.
-func (a *Agent) client(priv ed25519.PrivateKey, pin ed25519.PublicKey) (*http.Client, error) {
-	cert, err := apd.Certificate(priv)
-	if err != nil {
-		return nil, err
-	}
-	cfg := &tls.Config{
-		Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS13,
-		InsecureSkipVerify: true, // no CA: VerifyConnection below compares the key itself
-		VerifyConnection: func(cs tls.ConnectionState) error {
-			k, err := apd.PeerKey(cs)
-			if err != nil {
-				return err
-			}
-			if pin != nil {
-				if !k.Equal(pin) {
-					return errors.New("the router's key has changed")
-				}
-				return nil
-			}
-			a.mu.Lock()
-			defer a.mu.Unlock()
-			if a.seen != nil && !a.seen.Equal(k) {
-				return errors.New("the router's key changed during pairing")
-			}
-			a.seen = k
-			return nil
-		},
-	}
-	return &http.Client{Transport: &http.Transport{TLSClientConfig: cfg, DisableKeepAlives: true}, Timeout: 75 * time.Second}, nil
-}
-
-// do sends one request. out may be nil. It returns the HTTP status.
-func do(ctx context.Context, c *http.Client, method, url string, in, out any) (int, error) {
-	var body io.Reader
-	if in != nil {
-		b, err := json.Marshal(in)
-		if err != nil {
-			return 0, err
-		}
-		body = bytes.NewReader(b)
-	}
-	req, err := http.NewRequestWithContext(ctx, method, url, body)
-	if err != nil {
-		return 0, err
-	}
-	res, err := c.Do(req)
-	if err != nil {
-		return 0, err
-	}
-	defer res.Body.Close()
-	if res.StatusCode == http.StatusOK && out != nil {
-		return res.StatusCode, json.NewDecoder(io.LimitReader(res.Body, 1<<21)).Decode(out)
-	}
-	io.Copy(io.Discard, io.LimitReader(res.Body, 4096))
-	return res.StatusCode, nil
-}
-
-// findRouter asks the candidates until a vanilla-router answers.
-func (a *Agent) findRouter(ctx context.Context, c *http.Client) (string, error) {
-	var last error = errors.New("no router found")
-	for _, host := range a.Routers() {
-		var h apd.Hello
-		cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		st, err := do(cctx, c, "GET", "https://"+host+"/v1/hello", nil, &h)
-		cancel()
-		if err != nil {
-			last = err
-			continue
-		}
-		if st == http.StatusOK && h.Role == "vanilla-router" {
-			a.mu.Lock()
-			a.router = host
-			a.mu.Unlock()
-			return host, nil
-		}
-	}
-	return "", last
-}
-
-func sleep(ctx context.Context, d time.Duration) error {
-	select {
-	case <-ctx.Done():
-		return ctx.Err()
-	case <-time.After(d):
-		return nil
-	}
-}
+func (a *Agent) routerKey() ed25519.PublicKey { return a.peer().RouterKey() }
 
 // Pair runs until the owner has accepted this AP (concept 4.3). A rejected AP starts again with a new code.
 func (a *Agent) Pair(ctx context.Context) error {
-	priv, err := a.key()
-	if err != nil {
-		return err
-	}
 	for {
-		err := a.pairOnce(ctx, priv)
+		err := a.pairOnce(ctx)
 		if err == nil || ctx.Err() != nil {
 			return err
 		}
 		a.log().Warn("pairing", "err", err)
 		a.show("Looking for the router …")
-		if err := sleep(ctx, a.retry()); err != nil {
+		if err := link.Sleep(ctx, a.retry()); err != nil {
 			return err
 		}
 	}
 }
 
-func (a *Agent) pairOnce(ctx context.Context, priv ed25519.PrivateKey) error {
-	a.mu.Lock()
-	a.seen = nil
-	a.mu.Unlock()
-	c, err := a.client(priv, nil)
-	if err != nil {
-		return err
-	}
-	host, err := a.findRouter(ctx, c)
-	if err != nil {
-		return err
-	}
-	base := "https://" + host
-	nonce, err := pairing.Nonce()
-	if err != nil {
-		return err
-	}
+func (a *Agent) pairOnce(ctx context.Context) error {
 	var cards []gen.RadioCaps
 	if a.Cards != nil {
 		cards = a.Cards(ctx)
 	}
-	var reply apd.PairCommitReply
-	st, err := do(ctx, c, "POST", base+"/v1/pair/commit", apd.PairCommit{Commitment: hex.EncodeToString(pairing.Commit(nonce)),
-		MAC: a.MAC, Hostname: a.Hostname, Model: a.Model, Radios: cards}, &reply)
-	if err != nil {
-		return err
-	}
-	if st != http.StatusOK {
-		return fmt.Errorf("the router refused the pairing (%d)", st)
-	}
-	routerNonce, err := hex.DecodeString(reply.RouterNonce)
-	if err != nil {
-		return err
-	}
-	if st, err = do(ctx, c, "POST", base+"/v1/pair/reveal", apd.PairReveal{APNonce: hex.EncodeToString(nonce)}, nil); err != nil {
-		return err
-	}
-	if st != http.StatusOK {
-		return fmt.Errorf("the router refused the pairing (%d)", st)
-	}
-	a.mu.Lock()
-	router := a.seen
-	a.mu.Unlock()
-	code, err := pairing.Code(router, priv.Public().(ed25519.PublicKey), routerNonce, nonce)
-	if err != nil {
-		return err
-	}
-	a.show("Open the router's web interface and confirm this access point. Code: " + code)
-	for {
-		var s apd.PairStatus
-		if st, err = do(ctx, c, "GET", base+"/v1/pair/status", nil, &s); err == nil && st == http.StatusOK {
-			switch s.State {
-			case apd.PairPaired:
-				if err := config.WriteFileAtomic(filepath.Join(a.dir(), "router.pub"), []byte(pairing.FormatKey(router)+"\n"), 0o600); err != nil {
-					return err
-				}
-				a.show("Paired with the router.")
-				return nil
-			case apd.PairUnknown:
-				return errors.New("the request was rejected or has expired")
-			}
-		}
-		if err := sleep(ctx, 3*time.Second); err != nil {
-			return err
-		}
-	}
+	return a.peer().Pair(ctx, "/v1/pair", "Open the router's web interface and confirm this access point.", func(commitment string) any {
+		return apd.PairCommit{Commitment: commitment, MAC: a.MAC, Hostname: a.Hostname, Model: a.Model, Radios: cards}
+	})
 }
 
 // Run is the whole life of the agent: pair if necessary, then follow the router.
@@ -336,28 +159,28 @@ func (a *Agent) follow(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	c, err := a.client(priv, a.routerKey())
+	c, err := a.peer().Client(priv, a.routerKey())
 	if err != nil {
 		return err
 	}
 	revoked := 0
 	lastErr := ""
 	for {
-		host, err := a.findRouter(ctx, c)
+		host, err := a.peer().Find(ctx, c)
 		if err != nil {
 			// The router is away: the AP keeps offering Wi-Fi with its last configuration (concept 4.5)
 			a.log().Info("router not reachable", "err", err)
-			if err := sleep(ctx, a.retry()); err != nil {
+			if err := link.Sleep(ctx, a.retry()); err != nil {
 				return err
 			}
 			continue
 		}
 		cur, _ := a.load("current.json")
 		var b apd.Bundle
-		st, err := do(ctx, c, "GET", "https://"+host+"/v1/bundle?have="+cur.Generation, nil, &b)
+		st, err := link.Do(ctx, c, "GET", "https://"+host+"/v1/bundle?have="+cur.Generation, nil, &b)
 		if err != nil {
 			a.log().Warn("bundle", "err", err)
-			if err := sleep(ctx, a.retry()); err != nil {
+			if err := link.Sleep(ctx, a.retry()); err != nil {
 				return err
 			}
 			continue
@@ -367,7 +190,7 @@ func (a *Agent) follow(ctx context.Context) error {
 			if revoked++; revoked >= revokedAfter {
 				return ErrRevoked
 			}
-			if err := sleep(ctx, a.retry()); err != nil {
+			if err := link.Sleep(ctx, a.retry()); err != nil {
 				return err
 			}
 			continue
@@ -381,7 +204,7 @@ func (a *Agent) follow(ctx context.Context) error {
 		case http.StatusNoContent:
 			revoked = 0
 		default:
-			if err := sleep(ctx, a.retry()); err != nil {
+			if err := link.Sleep(ctx, a.retry()); err != nil {
 				return err
 			}
 			continue
@@ -391,7 +214,7 @@ func (a *Agent) follow(ctx context.Context) error {
 		}
 		if lastErr != "" {
 			// Not at once again: the router offers the same bundle until the owner changes something
-			if err := sleep(ctx, 5*time.Minute); err != nil {
+			if err := link.Sleep(ctx, 5*time.Minute); err != nil {
 				return err
 			}
 		}
@@ -404,7 +227,7 @@ func (a *Agent) report(ctx context.Context, c *http.Client, host, errText string
 	if a.Cards != nil {
 		r.Radios = a.Cards(ctx)
 	}
-	st, err := do(ctx, c, "POST", "https://"+host+"/v1/report", r, nil)
+	st, err := link.Do(ctx, c, "POST", "https://"+host+"/v1/report", r, nil)
 	if err != nil {
 		return err
 	}
@@ -665,7 +488,7 @@ func (a *Agent) healthy(ctx context.Context, b apd.Bundle, c *http.Client, host 
 	if settle == 0 {
 		settle = 10 * time.Second
 	}
-	if err := sleep(ctx, settle); err != nil {
+	if err := link.Sleep(ctx, settle); err != nil {
 		return err
 	}
 	for _, f := range b.Files {
@@ -679,13 +502,13 @@ func (a *Agent) healthy(ctx context.Context, b apd.Bundle, c *http.Client, host 
 	for range 6 {
 		var h apd.Hello
 		cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-		st, err := do(cctx, c, "GET", "https://"+host+"/v1/hello", nil, &h)
+		st, err := link.Do(cctx, c, "GET", "https://"+host+"/v1/hello", nil, &h)
 		cancel()
 		if err == nil && st == http.StatusOK {
 			return nil
 		}
 		last = err
-		if err := sleep(ctx, 5*time.Second); err != nil {
+		if err := link.Sleep(ctx, 5*time.Second); err != nil {
 			return err
 		}
 	}

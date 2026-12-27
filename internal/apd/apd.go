@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// Package apd is the router's side of the connection to its access points (docs/sdn-concept.md 4.2, 4.5). It speaks
+// Package apd is the router's side of the connection to its access points (docs/sdn-concept.md 4.2, 4.5) and servers
+// (PLAN.md 3.13). It speaks
 // HTTP over TLS 1.3 on the home network only. Both sides present self-signed certificates that merely carry their
 // Ed25519 keys: an AP is known by its key in config.json, the router by the key the AP pinned while pairing.
 //
 // The process holds no state worth keeping and no privileges. Everything else comes from the helper through the
-// fixed actions ap.*, passwords only pass through its memory on their way to an AP.
+// fixed actions ap.* and srv.*, passwords only pass through its memory on their way to an AP.
 package apd
 
 import (
@@ -142,6 +143,8 @@ type Server struct {
 	mu       sync.Mutex
 	sessions map[string]*session
 	offered  map[string]offer
+
+	serverSessions map[string]*serverSession
 }
 
 type session struct {
@@ -208,6 +211,7 @@ func (s *Server) Handler() http.Handler {
 	m.HandleFunc("GET /v1/pair/status", s.withKey(s.pairStatus))
 	m.HandleFunc("GET /v1/bundle", s.withAP(s.bundle))
 	m.HandleFunc("POST /v1/report", s.withAP(s.report))
+	s.registerServers(m)
 	return m
 }
 
@@ -264,9 +268,13 @@ func (s *Server) withKey(h func(http.ResponseWriter, *http.Request, string)) htt
 
 // withAP lets only paired APs through. Any other key is told that it is not part of the network.
 func (s *Server) withAP(h func(http.ResponseWriter, *http.Request, string)) http.HandlerFunc {
+	return s.withPaired("ap.authorize", h)
+}
+
+func (s *Server) withPaired(authorize string, h func(http.ResponseWriter, *http.Request, string)) http.HandlerFunc {
 	return s.withKey(func(w http.ResponseWriter, r *http.Request, key string) {
 		var a Authorized
-		if err := s.Backend.Call(r.Context(), "ap.authorize", KeyParam{key}, &a); err != nil {
+		if err := s.Backend.Call(r.Context(), authorize, KeyParam{key}, &a); err != nil {
 			s.Log.Warn("authorize", "err", err)
 			fail(w, http.StatusServiceUnavailable, "try again later")
 			return

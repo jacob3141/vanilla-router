@@ -39,7 +39,8 @@ echo "== two package versions"
 mkdir -p "$T/debs"
 for v in 0.0.90~test1 0.0.90~test2; do
 	VR_ARCHIVE_KEYRING=$T/key.gpg OUT=dist bash packaging/build-deb.sh "$v" >/dev/null 2>&1
-	mv "dist/vanilla-router_${v}_amd64.deb" "$T/debs/"
+	VR_ARCHIVE_KEYRING=$T/key.gpg bash packaging/build-server-deb.sh "$v" >/dev/null
+	mv "dist/vanilla-router_${v}_amd64.deb" "dist/vanilla-server_${v}_amd64.deb" "$T/debs/"
 done
 CONTENT=$(dpkg-deb -c "$T/debs/vanilla-router_0.0.90~test1_amd64.deb")
 grep -q 'etc/apt/sources.list.d/vanilla-router.sources' <<<"$CONTENT" || fail "package lacks the source entry"
@@ -60,6 +61,7 @@ chroot "$R" dpkg -i /tmp/vanilla-router_0.0.90~test1_amd64.deb >/dev/null 2>&1 |
 grep -q 'URIs: https://jacob3141.github.io/vanilla-router/apt' "$R/etc/apt/sources.list.d/vanilla-router.sources" ||
 	fail "source entry not installed"
 sed -i 's|^URIs: .*|URIs: file:///srv/repo|' "$R/etc/apt/sources.list.d/vanilla-router.sources"
+rm -f "$R/etc/apt/sources.list.d/vr-docker.sources" # comes with the package, needs the network
 go run ./cmd/vrctl render --out "$T/render" >/dev/null 2>&1 || true
 cp internal/gen/testdata/dhcp/out/etc/apt/apt.conf.d/52vr-unattended-upgrades "$R/etc/apt/apt.conf.d/"
 
@@ -76,6 +78,25 @@ grep -E 'Packages that will be upgraded:.*vanilla-router' <<<"$UU" ||
 echo "== update"
 chroot "$R" env DEBIAN_FRONTEND=noninteractive apt-get install -y vanilla-router >/dev/null 2>&1 || fail "install"
 chroot "$R" dpkg-query -W -f '${Version}' vanilla-router | grep -qx '0.0.90~test2' || fail "version after update"
+
+echo "== server: vanilla-server from the same source"
+[ "$(chroot "$R" dpkg-query -W -f '${Status}' vanilla-server 2>/dev/null || true)" = "" ] || fail "the router got vanilla-server"
+chroot "$R" dpkg --purge --force-depends vanilla-router >/dev/null 2>&1 || fail "remove vanilla-router"
+sed 's|^URIs: .*|URIs: file:///srv/repo|' packaging/repo/vanilla-router.sources >"$R/etc/apt/sources.list.d/vanilla-router.sources"
+mkdir -p "$R/usr/share/keyrings"; cp "$T/key.gpg" "$R/usr/share/keyrings/vanilla-router-archive-keyring.gpg"
+# The router's image has no libpam-systemd and this test no network, so an empty package stands in for it
+mkdir -p "$T/pam/DEBIAN"
+printf 'Package: vr-test-pam\nVersion: 1\nArchitecture: all\nMaintainer: test <test@invalid>\nProvides: libpam-systemd (= 999)\nDescription: test\n' >"$T/pam/DEBIAN/control"
+dpkg-deb --root-owner-group --build "$T/pam" "$R/tmp/pam.deb" >/dev/null; chroot "$R" dpkg -i /tmp/pam.deb >/dev/null
+chroot "$R" apt-get update >/dev/null || fail "apt-get update on the server"
+SRV_APT=(env DEBIAN_FRONTEND=noninteractive apt-get install -y -o Dpkg::Options::=--force-confold)
+chroot "$R" "${SRV_APT[@]}" vanilla-server=0.0.90~test1 >"$T/srv.log" 2>&1 || { tail -5 "$T/srv.log"; fail "install vanilla-server"; }
+chroot "$R" vr-server version | grep -qx '0.0.90~test1' || fail "version of vr-server"
+UU=$(chroot "$R" unattended-upgrade --dry-run --debug 2>&1 || true)
+grep -E 'Packages that will be upgraded:.*vanilla-server' <<<"$UU" || fail "vanilla-server not picked by unattended-upgrades"
+echo '{"allow_poweroff": false}' >"$R/etc/vanilla-server/config.json"
+chroot "$R" "${SRV_APT[@]}" vanilla-server >"$T/srv.log" 2>&1 || { tail -5 "$T/srv.log"; fail "update vanilla-server"; }
+grep -q false "$R/etc/vanilla-server/config.json" || fail "the server's own setting was overwritten"
 
 echo "== tampered repository is refused"
 sed -i 's/^Description: .*/Description: tampered/' "$T/repo/dists/stable/InRelease"

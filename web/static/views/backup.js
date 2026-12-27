@@ -129,6 +129,7 @@ export default {
         (st.warnings || []).length > 0 && h('div', { class: 'banner warn' }, icon('info'), h('div', null, st.warnings.map((w) => h('div', { class: 'small' }, w)))),
         h('dl', { class: 'kv' },
           kv('Address', h('div', { class: 'row' }, h('span', { class: 'mono' }, s.host), online)),
+          s.managed && kv('Switching off', h('span', null, 'The server decides itself. ', h('a', { href: '#/servers' }, 'Servers'))),
           kv('Contents', what),
           kv('Last backup', st.last_ok ? fmt.date(st.last_ok) : '–'),
           kv('Next backup', s.next ? fmt.date(s.next) : s.schedule ? '–' : 'only by hand'),

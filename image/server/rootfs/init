@@ -1,0 +1,12 @@
+#!/bin/sh
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# First program of the boot medium. Everything runs from memory.
+export PATH=/usr/sbin:/usr/bin:/sbin:/bin
+mount -t proc proc /proc
+mount -t sysfs sysfs /sys
+mount -t devtmpfs devtmpfs /dev 2>/dev/null
+mkdir -p /dev/pts /run /mnt/target
+mount -t tmpfs tmpfs /run
+[ -d /sys/firmware/efi ] && modprobe -q efivarfs
+echo 3 >/proc/sys/kernel/printk # keep messages of drivers out of the assistant
+exec /sbin/init

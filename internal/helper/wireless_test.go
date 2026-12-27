@@ -335,7 +335,7 @@ func TestActionGate(t *testing.T) {
 		uid    int
 		action string
 		want   bool
-	}{{100, "wifi.get", true}, {100, "ap.identity", false}, {200, "ap.identity", true}, {200, "wifi.get", false}, {0, "ap.identity", true}, {0, "wifi.get", true}, {300, "wifi.get", false}} {
+	}{{100, "wifi.get", true}, {100, "ap.identity", false}, {200, "ap.identity", true}, {200, "wifi.get", false}, {0, "ap.identity", true}, {0, "wifi.get", true}, {300, "wifi.get", false}, {200, "srv.orders", true}, {100, "srv.orders", false}, {200, "servers.off", false}, {100, "servers.off", true}} {
 		if got := s.allowed(tc.uid, tc.action); got != tc.want {
 			t.Errorf("uid %d %s: %v", tc.uid, tc.action, got)
 		}

@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Boot medium for servers (image/build-server.sh): a kernel and the few tools that vr-provision calls. Only from Ubuntu main.
+linux-image-generic
+busybox-static
+kmod
+fdisk
+util-linux
+e2fsprogs
+dosfstools
+tar
+gpgv
+ubuntu-keyring
+ca-certificates
+shim-signed
+grub-efi-amd64-signed
+grub-pc-bin
+grub-common          # grub-mkimage, only while building
+xorriso              # only while building
+linux-firmware-misc
+linux-firmware-realtek
+linux-firmware-qlogic
+linux-firmware-intel-misc

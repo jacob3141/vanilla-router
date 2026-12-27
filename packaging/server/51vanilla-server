@@ -1,0 +1,2 @@
+// Updates of vanilla-server come from the package source of vanilla-router (F-SRV-01)
+Unattended-Upgrade::Origins-Pattern { "origin=vanilla-router,archive=stable"; };

@@ -106,10 +106,11 @@ unprivileged ICMP sockets).
 ## 4. What is where
 
 ```
-cmd/            programs: vrctl, vr-webui, vr-install, vr-detect, vr-stick (Windows), vr-sign
+cmd/            programs: vrctl, vr-webui, vr-install, vr-detect, vr-stick (Windows), vr-sign, vr-server (servers),
+                vr-provision (boot medium for servers)
 internal/       all packages, one folder per purpose (overview: docs/architecture.md, section 10)
 web/static/     frontend (vanilla JS, no build step), in the binary through go:embed
-packaging/      .deb package, systemd units, stick creator (.exe)
+packaging/      .deb packages (router, server/ for vanilla-server), systemd units, stick creator (.exe)
 image/          mkosi configuration for the target system and boot stick
 test/           check scripts, lab, test instance, test package for the stick creator
 docs/           these guides, logo
@@ -261,6 +262,7 @@ randomly created at the first start and only applies to this test instance.
 | test setup after detected PPPoE | `VR_DETECTED=pppoe test/dev/webui.sh` |
 | see the German translation | `VR_LOCALE=de_DE.UTF-8 test/dev/webui.sh` |
 | Wi-Fi page without hardware | `VR_WIFI=1 test/dev/webui.sh` (simulated adapter, before and after the download, with two devices) |
+| access point and server without hardware | `VR_APD=1 VR_WIFI=1 test/dev/webui.sh` (a real `vr-apd` with an agent each in a dry run, both ask to be paired) |
 | see what a change generates | `test/dev/work/root/etc/…` after saving in the web interface |
 | debugging | `test/dev/work/helper.log`, `test/dev/work/serve.log` |
 | frontend changed | restart the script (the files are embedded in the binary) |
@@ -313,6 +315,8 @@ nothing.
 |---|---|---|
 | a single program | `go build -o dist/ ./cmd/vrctl` | Go |
 | package `dist/vanilla-router_<version>_amd64.deb` | `packaging/build-deb.sh [version]` | `dpkg-dev` |
+| package `dist/vanilla-server_<version>_amd64.deb` for servers | `packaging/build-server-deb.sh [version]` | `dpkg-dev` |
+| boot medium for servers `dist/vanilla-server-<version>.iso` | `image/build-server.sh [version]` | Ubuntu 26.04, `dpkg-dev`, `mtools`, `cpio`, `zstd`, internet, no root |
 | boot stick `dist/vanilla-router-stick.raw` | `image/build.sh [version]` | `mkosi`, root or user namespaces, internet |
 | stick creator `dist/vanilla-router-stick.exe` | `packaging/build-stick-exe.sh [version]` | Go (cross-compile, also on Linux) |
 | logo files | `go run ./internal/logo/mklogo` | Go |
@@ -335,16 +339,18 @@ Installed routers update vanilla-router like any Ubuntu package from `https://ja
 
 1. **Once:** the project owner creates the signing key with `packaging/repo/new-key.sh` and keeps the private key
    offline. Losing it means routers can only be moved to a new key by an update signed with the old one.
-2. Build the package and the stick with the release version: `image/build.sh 0.0.3`. A version without `~` fails
+2. First build the boot medium for servers, which also builds the package for servers: `image/build-server.sh 0.0.3`. Then the router package
+   and the stick with the same version: `image/build.sh 0.0.3`. The router package contains the checksum of exactly this ISO, so attach
+   `dist/vanilla-server-0.0.3.iso` to the GitHub release `v0.0.3` **before** the package source is published. A version without `~` fails
    without the key.
-3. Check out the published repository (branch `gh-pages`, folder `apt/`) and add the package:
-   `packaging/repo/build-repo.sh <checkout>/apt <fingerprint> dist/vanilla-router_0.0.3_amd64.deb`. Old packages stay
+3. Check out the published repository (branch `gh-pages`, folder `apt/`) and add both packages:
+   `packaging/repo/build-repo.sh <checkout>/apt <fingerprint> dist/vanilla-*_0.0.3_amd64.deb`. Old packages stay
    in `pool/`, so a router can still go back.
 4. Commit and push `gh-pages`. Routers fetch the update at the next unattended-upgrades run, with a snapshot before
    and a health check after.
 
 `sudo test/repo/test-repo.sh [rootfs.tar.zst]` tests the whole chain without network and with a throwaway key: two
-versions, apt and unattended-upgrades see the newer one, the update installs, a tampered repository is refused. It
+versions, apt and unattended-upgrades see the newer one, the update installs, a server gets `vanilla-server` from the same source, a tampered repository is refused. It
 runs in its own mount namespace, because unmounting the bound `/dev` would otherwise also unmount the host's.
 
 ## 8. Stick creator (Windows)

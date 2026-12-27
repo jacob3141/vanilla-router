@@ -26,7 +26,7 @@ type Handler func(ctx context.Context, params json.RawMessage) (any, error)
 type Config struct {
 	Socket     string
 	AllowUID   int    // besides root only this user may connect
-	APDUID     int    // the user of vr-apd, which may call the actions ap.* and nothing else (-1 = none)
+	APDUID     int    // the user of vr-apd, which may call the actions ap.* and srv.* and nothing else (-1 = none)
 	SocketGID  int    // group of the socket
 	DryRun     bool   // dry run: write files only under Root, apply nothing
 	FakeWiFi   bool   // only with DryRun: simulate a Wi-Fi adapter for the test instance
@@ -41,6 +41,8 @@ type Server struct {
 	mu       sync.Mutex // protects state.json and the managed files
 	pending  *pendingChange
 	wifi     wifiHW
+	live     *serverLive
+	bmcs     *bmcLive
 }
 
 func NewServer(cfg Config) *Server {
@@ -50,7 +52,7 @@ func NewServer(cfg Config) *Server {
 	if cfg.SecretsDir == "" {
 		cfg.SecretsDir = "/etc/vanilla-router/secrets"
 	}
-	s := &Server{cfg: cfg, handlers: map[string]Handler{}, wifi: realWiFi{}}
+	s := &Server{cfg: cfg, handlers: map[string]Handler{}, wifi: realWiFi{}, live: newServerLive(), bmcs: &bmcLive{jobs: map[string]bmcJob{}}}
 	if cfg.DryRun && cfg.FakeWiFi {
 		s.wifi = fakeWiFi{mu: &installFlag{}}
 	}
@@ -178,13 +180,18 @@ func (s *Server) serveConn(ctx context.Context, conn *net.UnixConn) {
 	writeResp(conn, resp)
 }
 
-// allowed decides per action. ap.* is only for vr-apd: it faces the network and may do nothing else, and the web
+// ofAPD says whether an action belongs to vr-apd, which speaks with access points (ap.) and servers (srv.).
+func ofAPD(action string) bool {
+	return strings.HasPrefix(action, "ap.") || strings.HasPrefix(action, "srv.")
+}
+
+// allowed decides per action. ap.* and srv.* are only for vr-apd: it faces the network and may do nothing else, and the web
 // server has no business with the router's key.
 func (s *Server) allowed(uid int, action string) bool {
 	if uid == 0 {
 		return true
 	}
-	if strings.HasPrefix(action, "ap.") {
+	if ofAPD(action) {
 		return s.cfg.APDUID > 0 && uid == s.cfg.APDUID
 	}
 	return uid == s.cfg.AllowUID
@@ -194,7 +201,7 @@ func writeResp(c net.Conn, r Response) { json.NewEncoder(c).Encode(r) }
 
 // isReadOnly: read-only actions are not logged individually, so as not to flood the journal.
 func isReadOnly(action string) bool {
-	return strings.HasPrefix(action, "ap.") || strings.HasPrefix(action, "docker.term.") || strings.HasSuffix(action, ".list") || strings.HasSuffix(action, ".get") ||
+	return ofAPD(action) || strings.HasPrefix(action, "docker.term.") || strings.HasSuffix(action, ".list") || strings.HasSuffix(action, ".get") ||
 		strings.HasSuffix(action, ".status") || action == "health" || strings.HasPrefix(action, "tool.")
 }
 
@@ -256,6 +263,9 @@ func (s *Server) registerAll() {
 	s.registerSSH()
 	s.registerFileShare()
 	s.registerBackup()
+	s.registerServers()
+	s.registerBMC()
+	s.registerServerLink()
 	s.registerWiFi()
 	s.registerWireless()
 	s.registerFakeWireless()

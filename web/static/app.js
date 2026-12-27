@@ -28,6 +28,7 @@ import wifi from './views/wifi.js';
 import wireless from './views/wireless.js';
 import home from './views/home.js';
 import backup from './views/backup.js';
+import servers from './views/servers.js';
 import { setupPalette } from './palette.js';
 
 // Navigation: section → views. Each view exports { title, subtitle, render(container) }
@@ -65,6 +66,7 @@ const NAV = [
   { section: 'System', items: [
     { path: 'system', label: 'System', icon: 'system', view: system },
     { path: 'backup', label: 'Backup', icon: 'download', view: backup },
+    { path: 'servers', label: 'Servers', icon: 'services', view: servers },
     { path: 'logs', label: 'Logs', icon: 'file', view: logs },
     { path: 'tools', label: 'Tools', icon: 'tools', view: tools },
     { path: 'settings', label: 'Settings', icon: 'settings', view: settings },

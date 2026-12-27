@@ -38,6 +38,7 @@ type backupServerInfo struct {
 	config.BackupServer
 	Fingerprint string       `json:"fingerprint"`
 	State       backup.State `json:"state"`
+	Managed     bool         `json:"managed"` // runs vanilla-server, so it decides itself when to switch off
 	Next        time.Time    `json:"next,omitzero"`
 }
 
@@ -145,7 +146,7 @@ func (s *Server) registerBackup() {
 		if c.Backup != nil {
 			router = c.Backup.RouterID
 			for _, b := range c.Backup.Servers {
-				i := backupServerInfo{BackupServer: b, Fingerprint: backup.Fingerprint(b.HostKey), State: st.Load(b.ID)}
+				i := backupServerInfo{BackupServer: b, Fingerprint: backup.Fingerprint(b.HostKey), State: st.Load(b.ID), Managed: s.backupManaged(c, b)}
 				if b.HostKey != "" {
 					i.Next = backup.Next(b, now)
 				}
@@ -351,6 +352,9 @@ func (s *Server) registerBackup() {
 		c, srv, err := s.backupServer(id)
 		if err != nil || s.cfg.DryRun {
 			return nil, err
+		}
+		if x := c.ServerByMAC(srv.MAC); x != nil {
+			return nil, s.wakeServer(c, *x)
 		}
 		if err := backup.Wake(ctx, c, srv); err != nil {
 			s.cfg.Log.Error("backup: wake-on-lan", "err", err)

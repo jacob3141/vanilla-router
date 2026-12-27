@@ -16,6 +16,7 @@
 //	vrctl health [--mark-good] [--timeout 10m] [--reboot-on-fail]
 //	vrctl complete                    fetch the rest of the system once online (D-17)
 //	vrctl ap enable|run|rollback|status   role access point (docs/sdn-concept.md)
+//	vrctl backup list|run <server>|job    backups to other computers (F-ADD-03)
 package main
 
 import (
@@ -71,6 +72,8 @@ func main() {
 		err = applier().Complete()
 	case "ap":
 		err = cmdAP(args)
+	case "backup":
+		err = cmdBackup(args)
 	case "-h", "--help", "help":
 		usage()
 	default:
@@ -92,7 +95,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprint(os.Stderr, `vrctl validate | render | apply | confirm | rollback | status | default | secret | firewall-load | setup | snapshot | health | complete | ap
+	fmt.Fprint(os.Stderr, `vrctl validate | render | apply | confirm | rollback | status | default | secret | firewall-load | setup | snapshot | health | complete | ap | backup
 Help for a command: vrctl <command> -h
 `)
 	os.Exit(2)

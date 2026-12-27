@@ -38,6 +38,8 @@ type Config struct {
 	Firewall Firewall  `json:"firewall"`
 	Services Services  `json:"services"`
 	Updates  Updates   `json:"updates"`
+	// Backup: servers this router backs itself up to, optional.
+	Backup *Backup `json:"backup,omitempty"`
 }
 
 // System holds general settings.

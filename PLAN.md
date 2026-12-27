@@ -1,10 +1,10 @@
 ---
 document: vanilla-router-plan
 title: "vanilla-router: planning document"
-version: 0.23
+version: 0.24
 status: draft
 license: AGPL-3.0-or-later
-updated: 2026-11-06
+updated: 2026-12-27
 language: en
 id_schema:
   principle: "P-NN"
@@ -671,7 +671,7 @@ Columns: ID · priority · requirement · status. "Prototype" means: exists in t
 |---|---|---|---|
 | F-ADD-01 | SHOULD | NAS module (Samba, file browser, trash folder) | prototype |
 | F-ADD-02 | SHOULD | Container module with warnings (F-SEC-09) | prototype (display) |
-| F-ADD-03 | SHOULD | Backup module (versioned, e.g. restic, to USB or the cloud) | open |
+| F-ADD-03 | SHOULD | Backups of the settings, the file share and the containers to any number of own servers in the home network, in versions, with Wake-on-LAN and shutdown, and restoring everything on a new router with a recovery file (D-22, T-M4-10). USB disks and the cloud stay open | done (tested in VMs) |
 | F-ADD-04 | SHOULD | VPN server (WireGuard) with QR codes for phones | open |
 | F-ADD-05 | MAY | DNS filter with block lists | open |
 
@@ -749,6 +749,7 @@ New in 0.21 (D-18, Q-06). "Untested on radio" means: tested with unit tests, gol
 | D-19 | **Own signed apt repository** for vanilla-router (Q-22, F-UPD-04): `https://jacob3141.github.io/vanilla-router/apt`, suite `stable`, built by `packaging/repo/build-repo.sh` | The project owner's decision on 2026-11-08, before the first release with an image, so that every installed router can update from the start. It is the ordinary Ubuntu way (P-01): the package brings source entry and public key (a new key arrives as an update), unattended-upgrades takes it through `origin=vanilla-router,archive=stable`, and every update runs through the snapshot hook and the health check (D-13). The postinst restarts the services after an update, settings stay (F-UPD-08). The OpenPGP key (ed25519, 5 years) is created and kept offline by the project owner (`packaging/repo/new-key.sh`), never in the repository. Tested in a container by `test/repo/test-repo.sh`: apt sees the update, unattended-upgrades picks it, the update installs, a tampered repository is refused. | done, key and publication open |
 | D-20 | **Samba and Docker are part of the image** (owner, 2026-11-09), instead of later extensions (F-ADD). Samba from main, off by default. Docker from universe, limited by an apt pin to its own packages (`packaging/docker`, `test/universe-allow.txt`), with `iptables: false` so that the firewall stays ours | The owner's router is also the household's NAS and runs containers |
 | D-21 | **Physical ports have roles** (owner, 2026-11-09): the web interface shows WAN, LAN or not used per port, the names wan0 and lanp* stay internal. Changing a role renames the running ports (`internal/apply/links.go`) with the usual confirmation and rollback, since a restart would lose the rollback timer. A second internet connection (F-NET-11) becomes one more role. |
+| D-22 | **Backups are plain folders, copied with `rsync` over SSH** (2026-12-27), not a restic repository. One folder per version, unchanged files are hard links. A server needs only `rsync` and an SSH server, both in *main*, and every file can be read without vanilla-router. The price: the backups are **not encrypted on the server**, so it has to be as trustworthy as the router. The recovery file, which holds the keys, is encrypted | The owner wants to restore after a failure with few clicks and has two servers of their own. A format of our own or a lost repository password would be one more thing that can fail then |
 
 ---
 
@@ -836,6 +837,7 @@ Code and unit tests finished (10 packages, all pass on Ubuntu 26.04). Generated 
 | T-M4-07 | Image with reserved `vr/stick.json` and signed manifest (3.9.1, 3.12) | `image/build.sh`, signing tool | tool `cmd/vr-sign` done (keygen, manifest with search for the reservation, verify), image open |
 | T-M4-08 | Stick creator for Windows (F-STICK-01 to 10) | `cmd/vr-stick`: window with Win32 through `syscall` (list, buttons, progress, file choice), manifest as a resource through `internal/winres` (own .syso, no third-party tool), `packaging/build-stick-exe.sh`. `internal/windisk` (USB bus only, system, program and cache drive excluded, lock and dismount volumes, NO_BUFFERING), `internal/stickwrite` (verify before writing, partition table last, enter `stick.json`, read back), `internal/manifest`, `internal/windefaults` (CLDR `windowsZones`). Download with resume, cache, offline fallback. Tests on Linux and Windows, window checked as a preview. Checked with a real stick and a signed test image (2026-11-05). Since 0.12 in the logo's style: header with logo, custom buttons and progress bar, logo as the program icon | done |
 | T-M4-09 | Wi-Fi access point (F-WIFI, D-18) | `config.WiFi` (schema stays 1, the block is optional), `gen` (`/etc/vanilla-router/wifi/hostapd.conf`, networkd leaves the adapter alone), group `wifi` in `apply` with confirmation and health check, `apply.PrepareWiFiPackages`, helper actions `wifi.*`, `sys` reads adapters from sysfs and parses `iw`, page `web/static/views/wifi.js`, test instance with `VR_WIFI=1` and a simulated adapter. Checked: unit tests, golden files, apt pinning with `apt-cache policy`, the page in the browser against the test instance. **Not checked: anything with a real radio** (test plan 7.3, step 8) | done (untested on hardware) |
+| T-M4-10 | Backup servers (F-ADD-03, D-22) | `internal/backup`, `internal/helper/backup.go`, `vrctl backup`, page Backup, units `vr-backup@` and `vr-backup-job` | done, tested in VMs (architecture.md section 17), not yet with real servers |
 | T-M5-01 | Snapshot before each apt run, GRUB entry "state before the update", state on the ESP | `internal/snapshot`, `packaging/grub.d`, apt hook | done (untested on hardware) |
 | T-M5-02 | Health check after start, automatic rollback | `vr-health.service`, `panic=10`, watchdog. Restart only on an attempt after an update (no restart loop) | done (untested on hardware) |
 
@@ -991,3 +993,4 @@ Research from 2026-11-04. Forums are marked as such and must be confirmed in the
 | 0.21 | 2026-11-06 | Wi-Fi access point as an optional extension through `hostapd` (D-18, Q-06 done, F-WIFI, T-M4-09, R-10, S-18, non-goal in 1.4 narrowed). Exception to NF-09 for this one package, decided by the project owner. Done in code, not tested with a real radio |
 | 0.22 | 2026-11-06 | D-17 small base system, P-07 adjusted, Q-22 stays open. Found by inspecting the installed system: `dnsmasq` did not start (CAP_DAC_OVERRIDE for the lease file), the target system had no package sources, so no security updates (F-SEC-05), and no initrd without `ubuntu-server`. Snapshot before the online step, the confirmed start after it and, through a power cut during an attempt, a real rollback worked in the VM (T-M5-01, T-M5-02). A rollback would have taken the password with it, so `/etc/vanilla-router` and `/var/lib/vanilla-router` got subvolumes of their own (F-UPD-08). L-22, L-23 |
 | 0.23 | 2026-11-08 | D-19 own signed apt repository (Q-22 decided, F-UPD-04 built), `packaging/repo/`, `test/repo/test-repo.sh`. Restart of the services after a package update |
+| 0.24 | 2026-12-27 | Backup servers: F-ADD-03 built, D-22, T-M4-10. `rsync` and `openssh-client` are part of the image |

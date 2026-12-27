@@ -27,6 +27,7 @@ import internet, { SETUP_LATER_KEY } from './views/internet.js';
 import wifi from './views/wifi.js';
 import wireless from './views/wireless.js';
 import home from './views/home.js';
+import backup from './views/backup.js';
 import { setupPalette } from './palette.js';
 
 // Navigation: section → views. Each view exports { title, subtitle, render(container) }
@@ -63,6 +64,7 @@ const NAV = [
   ] },
   { section: 'System', items: [
     { path: 'system', label: 'System', icon: 'system', view: system },
+    { path: 'backup', label: 'Backup', icon: 'download', view: backup },
     { path: 'logs', label: 'Logs', icon: 'file', view: logs },
     { path: 'tools', label: 'Tools', icon: 'tools', view: tools },
     { path: 'settings', label: 'Settings', icon: 'settings', view: settings },

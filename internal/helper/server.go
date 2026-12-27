@@ -255,6 +255,7 @@ func (s *Server) registerAll() {
 	s.registerSettings()
 	s.registerSSH()
 	s.registerFileShare()
+	s.registerBackup()
 	s.registerWiFi()
 	s.registerWireless()
 	s.registerFakeWireless()

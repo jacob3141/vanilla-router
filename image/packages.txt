@@ -11,6 +11,8 @@ ppp
 btrfs-progs
 chrony
 openssh-server
+openssh-client
+rsync
 unattended-upgrades
 apparmor
 ethtool

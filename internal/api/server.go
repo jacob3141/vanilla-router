@@ -85,6 +85,7 @@ func New(cfg Config) *Server {
 	s.registerNetstat()
 	s.registerAdmin()
 	s.registerSettings()
+	s.registerBackup()
 	s.registerWiFi()
 	s.registerWireless()
 	return s

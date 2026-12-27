@@ -1,0 +1,14 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# Reads the list of backups or restores one (F-ADD-03). A restore stops the web interface, so it cannot run inside it.
+[Unit]
+Description=vanilla-router restore
+# Not after docker.service: it waits for the internet, which a new router may not have yet. The socket holds requests until then.
+After=network.target docker.socket
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/vrctl backup job
+SuccessExitStatus=1
+TimeoutStartSec=infinity
+TimeoutStopSec=60
+KillMode=mixed

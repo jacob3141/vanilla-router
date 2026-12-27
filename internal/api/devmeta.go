@@ -3,18 +3,15 @@
 package api
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"io/fs"
-	"net"
 	"net/http"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"vanilla-router/internal/conf"
@@ -199,46 +196,11 @@ func (s *Server) handleWake(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := sendWOL(r.Context(), mac); err != nil {
+	if err := sys.SendWOL(r.Context(), conf.RouterIP, conf.LANPrefix, mac); err != nil {
 		s.cfg.Log.Error("wake-on-lan", "err", err)
 		writeError(w, http.StatusInternalServerError, "The wake packet could not be sent.")
 		return
 	}
 	s.cfg.Log.Info("wake-on-lan sent", "mac", mac)
 	writeJSON(w, map[string]any{"ok": true, "message": "Wake packet sent. The device must support Wake-on-LAN and be connected by cable."})
-}
-
-func magicPacket(mac string) ([]byte, error) {
-	hw, err := net.ParseMAC(mac)
-	if err != nil || len(hw) != 6 {
-		return nil, errors.New("invalid MAC")
-	}
-	return append(bytes.Repeat([]byte{0xff}, 6), bytes.Repeat(hw, 16)...), nil
-}
-
-func sendWOL(ctx context.Context, mac string) error {
-	pkt, err := magicPacket(mac)
-	if err != nil {
-		return err
-	}
-	lc := net.ListenConfig{Control: func(_, _ string, c syscall.RawConn) error {
-		var serr error
-		c.Control(func(fd uintptr) { serr = syscall.SetsockoptInt(int(fd), syscall.SOL_SOCKET, syscall.SO_BROADCAST, 1) })
-		return serr
-	}}
-	conn, err := lc.ListenPacket(ctx, "udp4", net.JoinHostPort(conf.RouterIP.String(), "0"))
-	if err != nil {
-		return err
-	}
-	defer conn.Close()
-	// Broadcast address of the home network, e.g. 192.168.42.255 for 192.168.42.0/24
-	b := conf.LANPrefix.Masked().Addr().As4()
-	host := uint32(1)<<(32-conf.LANPrefix.Bits()) - 1
-	bcast := net.IPv4(b[0]|byte(host>>24), b[1]|byte(host>>16), b[2]|byte(host>>8), b[3]|byte(host))
-	for _, port := range []int{9, 7} {
-		if _, err := conn.WriteTo(pkt, &net.UDPAddr{IP: bcast, Port: port}); err != nil {
-			return err
-		}
-	}
-	return nil
 }

@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# One backup to one server (F-ADD-03). The helper starts it, on schedule or from the web interface. It is a unit of its own,
+# so that an update of vanilla-router, which restarts the web interface, does not interrupt it.
+[Unit]
+Description=vanilla-router backup to server %i
+# Not after docker.service: it waits for the internet, which a new router may not have yet. The socket holds requests until then.
+After=network.target docker.socket
+
+[Service]
+Type=oneshot
+ExecStart=/usr/sbin/vrctl backup run %i
+# The result is on the page Backup and on the overview, there it does not have to count as a failed service too
+SuccessExitStatus=1
+TimeoutStartSec=infinity
+# Shutting the server down again after a cancelled backup
+TimeoutStopSec=60
+KillMode=mixed
+# The router's work comes first
+Nice=15
+IOSchedulingClass=idle

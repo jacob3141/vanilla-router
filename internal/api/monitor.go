@@ -127,6 +127,7 @@ func (s *Server) handleHints(w http.ResponseWriter, r *http.Request) {
 			add("info", "Restart required", strings.Join(upd.RebootPackages, ", "), "#/system")
 		}
 	}
+	s.backupHints(r, add)
 	var audit *struct {
 		Time   time.Time `json:"time"`
 		Checks []struct {

@@ -26,6 +26,7 @@ the IDs instead of repeating them.
 14. [Languages](#14-languages)
 15. [Status: what has been tested for real](#15-status-what-has-been-tested-for-real)
 16. [Wi-Fi access point](#16-wi-fi-access-point)
+17. [Backup servers](#17-backup-servers)
 
 ## 1. The idea in five sentences
 
@@ -79,7 +80,7 @@ All programs are under `cmd/`. Each is a single static binary.
 
 | Program | Runs where, as whom | Purpose |
 |---|---|---|
-| `vrctl` | router, root | Command line for the configuration: `validate`, `render`, `apply`, `confirm`, `rollback`, `status`, `default`, `secret`, `setup`, `firewall-load`, `snapshot`, `health`. See the top of [cmd/vrctl/main.go](../cmd/vrctl/main.go) |
+| `vrctl` | router, root | Command line for the configuration: `validate`, `render`, `apply`, `confirm`, `rollback`, `status`, `default`, `secret`, `setup`, `firewall-load`, `snapshot`, `health`, `backup`. See the top of [cmd/vrctl/main.go](../cmd/vrctl/main.go) |
 | `vr-webui` | router | Web interface with the subcommands `serve` (user `vr-webui`), `helper` (root), `prepare` (root, before start), `files` (owner of the share), `setup-code`, `set-password`. See [section 5](#5-web-interface-three-processes-three-sets-of-rights) |
 | `vr-install` | boot stick, root, tty1 | Installation assistant. Arrow keys and Enter only. `--dry-run` for a dry run without writing, `--unattended plan.json` for automated tests |
 | `vr-detect` | router or stick, root | Demo of WAN detection, `-list` only shows the ports (no privileges, sends nothing) |
@@ -304,6 +305,7 @@ vr-install ────▶ install ──▶ apply, gen, disk, config
 vr-webui serve ▶ api ──▶ auth, sys, conf, i18n, helper (client only)
 vr-webui helper▶ helper ──▶ apply, gen, conf, i18n ──▶ config
 vr-webui files ▶ files
+vrctl, helper ─▶ backup ──▶ apply, config, sys
 vr-stick ──────▶ manifest, stickwrite, windisk, windefaults, stick   (winres, logo through go generate)
 ```
 
@@ -316,6 +318,7 @@ finds the consequences with `grep -rln '"vanilla-router/internal/config"'`.
 | `gen` | generators for all services | golden files |
 | `apply` | applying, generations, confirmation, rollback, health, `setup` | with a test folder and runner recording |
 | `conf` | translation API ↔ `config.json` | through `helper` |
+| `backup` | backing up and restoring over SSH, schedule, recovery file, see [section 17](#17-backup-servers) | unit; the whole way in VMs by hand |
 | `helper` | privileged actions | dry run |
 | `api` | HTTP, middleware, endpoints | `httptest` |
 | `auth` | password, sessions, login throttle | unit |
@@ -343,6 +346,9 @@ finds the consequences with `grep -rln '"vanilla-router/internal/config"'`.
 | `/var/lib/vanilla-router/pending.json` | waiting, unconfirmed change |
 | `/var/lib/vanilla-router/dnsmasq.leases` | DHCP leases |
 | `/var/lib/vanilla-router/webui/` | password hash, history, device names (user `vr-webui`, 0700) |
+| `/etc/vanilla-router/secrets/backup-<server>` | private SSH key for a backup server |
+| `/var/lib/vanilla-router/backup/` | result of the last backups and the list of versions per server |
+| `/run/vr-backup/` | running job, lock |
 | `/run/vr-webui/helper.sock` | socket of the helper |
 
 | Unit | Purpose |
@@ -353,6 +359,8 @@ finds the consequences with `grep -rln '"vanilla-router/internal/config"'`.
 | `vr-pppoe.service` | pppd, only if PPPoE is configured |
 | `vr-hostapd.service` | Wi-Fi access point, only if it is switched on (section 16) |
 | `vr-webui-helper.service`, `vr-webui.service` | web interface |
+| `vr-backup@<server>.service` | one backup, started by the helper (section 17) |
+| `vr-backup-job.service` | reads the list of backups or restores one |
 | `vr-health.service` | health check after start |
 | `vr-installer.service` | stick only: assistant instead of a login on tty1 |
 
@@ -419,6 +427,7 @@ Honestly: not much yet. The exact status per task is in PLAN.md 7.
 | DHCP and DNS on the installed router | offer seen by a network-boot client in the VM; no complete lease yet |
 | Rollback after a **broken** update, PPPoE on a real line | **untested**, test plan in PLAN.md 7.3 |
 | Wi-Fi access point | unit tests, golden files, the real `hostapd` reads the generated files, apt pinning, page against the test instance with a simulated adapter. **Never run with a real radio**, see section 16 |
+| Backup servers | whole way in isolated KVM VMs (2026-12-27): wake, back up, cancel, continue, restore on the same router and on another one with other ports, home network and account numbers; files, owners, attributes and container settings compared. The wake packet was real, the network card that reacts to it was simulated. **Not yet with real servers** |
 
 ## 16. Wi-Fi access point
 
@@ -453,3 +462,52 @@ secrets/wifi-<id> ───┘                                                  
   item, and opened directly the page explains why. A PCI card of class `0x0280` without a wireless device: firmware is still
   missing, it comes with `vrctl complete` (D-17) and takes effect after a restart. If `/var/lib/vanilla-router/online-complete` already exists, the page says instead that Linux probably has no driver for this card. A USB adapter without firmware cannot be told
   apart, it stays invisible until it works. An access point that is set up keeps the page visible even if its adapter is gone.
+
+## 17. Backup servers
+
+Any Linux computer with systemd in the home network can hold the backups (F-ADD-03, D-22). `config.json` lists the servers
+under `backup.servers`, the code is in [internal/backup](../internal/backup).
+
+```
+helper (schedule, buttons) ─▶ vr-backup@<server>.service ─▶ vrctl backup run <server>
+                                                              │ 1. wake the server, wait until SSH answers
+                                                              │ 2. read-only btrfs snapshots of the sources
+                                                              │ 3. rsync over SSH ─▶ <folder>/<router ID>/incomplete/
+                                                              │ 4. rename to <version>/, delete old versions
+                                                              ▼ 5. shut the server down
+```
+
+**On the server**
+
+```
+/srv/router-backup/<router ID>/20261227-020000/
+    meta.json, manifest.json      what is in it; accounts, containers, networks, volumes
+    settings/                     config.json, secrets, certificate, SSH host keys, state of the web interface and Smart Home
+    files/                        file share and its Samba password
+    containers/                   images (tar), volumes, folders of the host
+```
+
+- **Versions:** each one is a complete folder. Unchanged files are hard links to the version before (`--link-dest`). The newest
+  version of each of the last n days, weeks and months stays, and always the newest three.
+- **Not encrypted:** whoever can read this folder on the server can read everything, including the router's secrets.
+- **Access:** the setup command from the web interface creates the user `vr-backup` with the router's key (`restrict`) and
+  one `sudo` rule, for `systemctl poweroff`. The user is not root, so owners and attributes are stored through
+  `rsync --fake-super`. The owner compares the server's fingerprint once, after that only this key is accepted.
+- **Containers keep running** during a backup. The snapshot is the state as after a power cut, which databases can handle.
+  Host folders such as `/etc` or `/home` that a container uses are not backed up as a whole, the result names them.
+- **Shutdown:** only if the router switched the server on (default), always, or never.
+- **Missed and interrupted backups** are made up for. What was already copied stays in `incomplete/` and is used next time.
+
+**Restoring**
+
+1. Everything that needs the server is fetched first. Before anything is overwritten, snapshots `/.snapshots/before-restore-*` keep
+   the present state for 14 days.
+2. The server is shut down, then the settings go through `internal/apply` with the health check and rollback.
+3. Networks and containers are created last, through the Docker API with the description from the backup.
+
+If the backup comes from another device, the ports of the present one stay in place, a missing Wi-Fi adapter turns the access point
+off, and account numbers are converted. Files that are not in the backup stay. Container data is replaced as a whole.
+
+**Recovery file:** a new router does not know the servers. The file contains them with their keys, encrypted with a password
+(AES-256-GCM, PBKDF2 with 600,000 rounds). After reading it, the schedule stays off until the settings are restored, so that an empty
+router does not push out good versions.

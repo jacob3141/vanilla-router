@@ -126,6 +126,24 @@ Description: Router built from an unmodified Ubuntu Server
 
 Package: vanilla-router
 Architecture: amd64
+Version: 0.0.17
+Priority: optional
+Section: net
+Maintainer: vanilla-router <vanilla-router@invalid>
+Depends: ubuntu-minimal, systemd-resolved, ca-certificates, nftables, dnsmasq-base, ppp, btrfs-progs, chrony, openssh-server, openssh-client, rsync, unattended-upgrades, apparmor, ethtool, iproute2, samba, docker.io, docker-compose-v2, git
+Filename: pool/main/v/vanilla-router/vanilla-router_0.0.17_amd64.deb
+Size: 6440008
+MD5sum: 42dbde0df06d9de429a0efc5b2f69a0c
+SHA1: f2a237f6020a10f41a398f994d29ff39c1fc6ce1
+SHA256: a6757c4a2a91f9a6fb11aaf9e5729d7071aeb7a112d84f1b2f5f93e298c4ea7b
+SHA512: d9af4b04d8d2973fa0ba4f48918a11646878b8aa0cf0a99aff2c43e85509401cc60b252e353d90c65947625fb8974a28c2e7b5c83b645b3625cd2653c3d5d441
+Homepage: https://github.com/jacob3141/vanilla-router
+Description: Router built from an unmodified Ubuntu Server
+ Generates network, firewall, DNS and DHCP from a single configuration file
+ (/etc/vanilla-router/config.json) and applies changes checked and with rollback.
+
+Package: vanilla-router
+Architecture: amd64
 Version: 0.0.5
 Priority: optional
 Section: net

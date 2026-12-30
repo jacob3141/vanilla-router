@@ -2,7 +2,7 @@
 
 Pre-releases: **not ready for production use**. See [the status](docs/architecture.md#15-status-what-has-been-tested-for-real).
 
-## Unreleased
+## 0.0.19 (2026-12-30)
 
 ### Added
 

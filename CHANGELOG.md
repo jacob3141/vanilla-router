@@ -2,6 +2,16 @@
 
 Pre-releases: **not ready for production use**. See [the status](docs/architecture.md#15-status-what-has-been-tested-for-real).
 
+## Unreleased
+
+### Changed
+
+- Page Servers: one card per server, below each other. The remote management is part of the card of its server, and a server that only has a remote management so far gets a card of its own.
+
+### Fixed
+
+- Starting the boot medium could fail with "The remote management could not be reached" if the remote management had closed an idle connection. The message now also names the cause.
+
 ## 0.0.19 (2026-12-30)
 
 ### Added

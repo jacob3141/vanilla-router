@@ -1,7 +1,7 @@
 ---
 document: vanilla-router-plan
 title: "vanilla-router: planning document"
-version: 0.30
+version: 0.31
 status: draft
 license: AGPL-3.0-or-later
 updated: 2026-12-30
@@ -730,6 +730,10 @@ others, with the exceptions that iLO 4 needs. **IPMI 2.0** covers older devices,
   stick remains.
 - If a remote management belongs to a paired server, waking that server uses it in addition to Wake-on-LAN.
 
+**On the page Servers** (owner, 2026-12-30) every server has one card, and its remote management is part of this card. It is added from the card,
+so it belongs to the server from the start. A remote management without a connected server stands for a server that is still empty and has a
+card of its own until `vanilla-server` connects.
+
 #### 3.13.7 Tasks and mode
 
 What a server is for and when it runs is chosen when it is provisioned or connected, and can be changed later (project owner's wish of
@@ -1264,3 +1268,4 @@ Research from 2026-11-04. Forums are marked as such and must be confirmed in the
 | 0.28 | 2026-12-30 | Stage 2 of the servers approved and built: jobs (3.13.3), tasks and mode (3.13.7), D-26, F-SRV-09 to F-SRV-12 and F-SRV-19, T-M7-08, T-M7-11. Q-24 decided, Q-25 built as proposed. Tested in isolated VMs |
 | 0.29 | 2026-12-30 | Console (3.13.8, D-27, F-SRV-20) and load (3.13.9, F-SRV-21) for servers built, T-M7-12. Non-goals moved to 3.13.10. Tested in isolated VMs |
 | 0.30 | 2026-12-30 | New design of the web interface (F-UI-10) approved by the project owner from a preview, with its own font (D-28). New logo: a scoop of vanilla ice cream in a cone of Wi-Fi arcs, on a rounded tile |
+| 0.31 | 2026-12-30 | Page Servers: one card per server with its remote management in it (3.13.6). Changes to a remote management always use a fresh connection, after the first attempt on a real iLO 4 failed |

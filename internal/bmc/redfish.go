@@ -96,12 +96,21 @@ func (r *redfish) do(ctx context.Context, method, path string, in any, etag stri
 	if etag != "" {
 		req.Header.Set("If-Match", etag)
 	}
+	if method != http.MethodGet {
+		// Small controllers close a used connection when they like. Go repeats a GET that hits this moment, but never a
+		// change, so a change always gets a fresh connection.
+		r.c.CloseIdleConnections()
+	}
 	res, err := r.c.Do(req)
 	if err != nil {
 		if errors.Is(err, errCert) {
 			return nil, "", errCert
 		}
-		return nil, "", errors.New("the remote management could not be reached")
+		var ue *url.Error
+		if errors.As(err, &ue) {
+			err = ue.Err // without the address
+		}
+		return nil, "", fmt.Errorf("the remote management could not be reached (%w)", err)
 	}
 	defer res.Body.Close()
 	b, err := io.ReadAll(io.LimitReader(res.Body, 4<<20))

@@ -1666,7 +1666,7 @@
 "A user of the remote management, not of the operating system. Best is one of its own for the router.": "Ein Benutzer der Fernwartung, nicht des Betriebssystems. Am besten ein eigener für den Router.",
 "Empty: the password stays the same.": "Leer: Das Passwort bleibt gleich.",
 "Belongs to": "Gehört zu",
-"No connected server": "Kein verbundener Server",
+"A server that is not connected yet": "Zu einem noch nicht verbundenen Server",
 "Then the router also switches this server on through the remote management.": "Dann schaltet der Router diesen Server auch über die Fernwartung ein.",
 "Accept a new certificate": "Neues Zertifikat annehmen",
 "Only after a change on the remote management itself. The password is needed again.": "Nur nach einer Änderung an der Fernwartung selbst. Das Passwort ist dann erneut nötig.",
@@ -1694,7 +1694,7 @@
 "This user has too few rights in the remote management": "Dieser Benutzer hat in der Fernwartung zu wenig Rechte",
 "The remote management answered with error {}": "Die Fernwartung antwortete mit Fehler {}",
 "The remote management answered: {} ({})": "Die Fernwartung antwortete: {} ({})",
-"The remote management could not be reached": "Die Fernwartung ist nicht erreichbar",
+"The remote management could not be reached ({})": "Die Fernwartung ist nicht erreichbar ({})",
 "Add": "Hinzufügen",
 "switched off": "ausgeschaltet",
 "The job is in the queue.": "Der Auftrag ist eingereiht.",
@@ -1882,5 +1882,14 @@
 "More": "Mehr",
 "Kill": "Sofort beenden",
 "Stats": "Werte",
-"The service in the container is interrupted.": "Der Dienst im Container wird unterbrochen."
+"The service in the container is interrupted.": "Der Dienst im Container wird unterbrochen.",
+"The boot medium could not be started.": "Das Bootmedium konnte nicht gestartet werden.",
+"reachable": "erreichbar",
+"Install anew …": "Neu installieren …",
+"Remove remote management": "Fernwartung entfernen",
+"This server is not connected yet. The router can install Ubuntu Server and vanilla-server on it. If it already has them, connect it and choose this remote management.": "Dieser Server ist noch nicht verbunden. Der Router kann Ubuntu Server und vanilla-server darauf installieren. Hat er beides schon, verbinden Sie ihn und wählen dabei diese Fernwartung aus.",
+"Remote management of": "Fernwartung von",
+"Does it have a remote management such as iLO or iDRAC? Then the router can also install Ubuntu Server on it while it is still empty.": "Hat er eine Fernwartung wie iLO oder iDRAC? Dann kann der Router auch auf einem noch leeren Server Ubuntu Server installieren.",
+"Add an empty server": "Leeren Server hinzufügen",
+"on, but does not answer yet": "an, antwortet aber noch nicht"
 }

@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -152,6 +153,37 @@ func TestStandard(t *testing.T) {
 	w, _ = Open(ctx, a)
 	if _, err := w.Status(ctx); !errors.Is(err, errCert) {
 		t.Error(err)
+	}
+}
+
+// Small controllers drop a connection that was already used, without saying so before. A change must still arrive.
+func TestDroppedConnection(t *testing.T) {
+	f, ctx := ilo4(), context.Background()
+	used := map[string]bool{}
+	var mu sync.Mutex
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		if used[r.RemoteAddr] && r.Method != "GET" {
+			c, _, _ := w.(http.Hijacker).Hijack()
+			c.Close()
+			return
+		}
+		used[r.RemoteAddr] = true
+		f.ServeHTTP(w, r)
+	}))
+	defer srv.Close()
+	p, err := Probe(ctx, strings.TrimPrefix(srv.URL, "https://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, _ := Open(ctx, Access{Address: p.Address, Protocol: p.Protocol, User: "admin", Password: "secret", CertSHA256: p.CertSHA256})
+	defer c.Close()
+	if err := errors.Join(c.Insert(ctx, "http://192.0.2.1/x.iso"), c.BootMedia(ctx), c.Power(ctx, On)); err != nil {
+		t.Fatal(err)
+	}
+	if len(f.log) != 3 {
+		t.Error(f.log)
 	}
 }
 

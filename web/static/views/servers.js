@@ -5,7 +5,7 @@ import { h, clear, icon, toast, badge, fmt, confirmDialog, formDialog, every } f
 import { get, post } from '../api.js';
 import { loadPanels, meter } from './serverload.js';
 import { openServerConsole } from './terminal.js';
-import { managementSection } from './bmc.js';
+import { management } from './bmc.js';
 import { jobSection } from './jobs.js';
 import { taskForm, modeLabel } from './tasks.js';
 
@@ -26,10 +26,11 @@ export default {
   render(root) {
     const body = h('div');
     let data = null;
-    const management = managementSection(() => data?.servers || []);
+    const open = new Set(); // cards of switched off servers whose details are open
+    const bmc = management(() => data?.servers || [], () => redraw());
     const jobs = jobSection();
     const panels = loadPanels();
-    root.append(body, jobs.el, management.el);
+    root.append(body, jobs.el);
     let shown = '';
     let loading = false;
 
@@ -38,11 +39,16 @@ export default {
       loading = true;
       try {
         data = await get('/api/servers');
-        const now = JSON.stringify(data);
-        if (force || now !== shown) { shown = now; draw(); }
+        redraw(force);
       } catch (e) {
         if (!data) clear(body).append(h('div', { class: 'banner crit' }, icon('alert'), e.message));
       } finally { loading = false; }
+    }
+
+    function redraw(force) {
+      if (!data) return;
+      const now = JSON.stringify([data, bmc.key()]);
+      if (force || now !== shown) { shown = now; draw(); }
     }
 
     async function act(path, params) {
@@ -57,16 +63,23 @@ export default {
     function draw() {
       clear(body);
       if (data.pairing.length) body.append(pairingCard());
+      const empty = bmc.empty();
       if (!data.servers.length) {
-        body.append(h('section', { class: 'card mt' },
+        body.append(h('section', { class: 'card' },
           head('services', 'Connect a server'),
           h('p', { class: 'muted' }, 'A server with Ubuntu Server 26.04 gets a small additional program. Then this page shows how it is doing, you can switch it on and off from here, and it switches itself off when nobody and no program needs it any more.'),
-          h('button', { class: 'btn primary', onclick: setup }, icon('plus'), 'Connect a server')));
-        return;
+          h('p', { class: 'muted' }, 'Does it have a remote management such as iLO or iDRAC? Then the router can also install Ubuntu Server on it while it is still empty.'),
+          buttons(false)));
+      } else {
+        body.append(buttons(true));
       }
-      body.append(
-        h('div', { class: 'row end' }, h('button', { class: 'btn primary', onclick: setup }, icon('plus'), 'Connect a server')),
-        h('div', { class: 'grid cols-2 mt' }, data.servers.map(card)));
+      body.append(h('div', { class: 'servers' }, data.servers.map(card), empty.map(bmc.emptyCard)));
+    }
+
+    function buttons(end) {
+      return h('div', { class: `row ${end ? 'end' : ''}` },
+        h('button', { class: 'btn', onclick: () => bmc.add() }, icon('plus'), 'Add an empty server'),
+        h('button', { class: 'btn primary', onclick: setup }, icon('plus'), 'Connect a server'));
     }
 
     // --- Connecting ---
@@ -135,20 +148,26 @@ export default {
     function card(s) {
       const r = s.report;
       const hh = r?.health;
+      const b = bmc.of(s.id);
+      // The remote management sees a server that runs without vanilla-server answering: it is starting, or it hangs
+      const silent = !s.online && !s.waking && !s.going && bmc.isOn(b);
       const status = s.waking ? badge('being switched on', 'warn')
         : s.going ? badge('switching off', 'warn')
-          : s.online ? badge('switched on', 'ok') : badge('switched off or not reachable');
+          : s.online ? badge('switched on', 'ok') : silent ? badge('on, but does not answer yet', 'warn') : badge('switched off or not reachable');
+      const panel = s.online && hh && panels.of(s);
       return h('section', { class: 'card' },
-        h('div', { class: 'card-head' }, h('span', { class: 'icon-badge' }, icon('services')), h('h2', null, s.name), status),
+        h('div', { class: 'card-head' }, h('h2', null, s.name), status),
+        b && bmc.notes(b),
         s.wake_failed && banner('warn', 'The server did not answer. Is Wake-on-LAN turned on in its BIOS, and is it connected to power and network?'),
         r?.error && s.online && banner('crit', r.error),
-        s.online && r && hh.wol === 'off' && !s.bmc && banner('warn', 'Wake-on-LAN is off on this server. The router could not switch it on again.'),
-        s.online && !s.mac && !s.bmc && banner('warn', 'The router does not know the MAC address of this server and cannot switch it on. Please enter it under "Edit".'),
+        s.online && r && hh.wol === 'off' && !b && banner('warn', 'Wake-on-LAN is off on this server. The router could not switch it on again.'),
+        s.online && !s.mac && !b && banner('warn', 'The router does not know the MAC address of this server and cannot switch it on. Please enter it under "Edit".'),
         s.setup && banner('warn', h('div', null, t('This server still has to be set up for its tasks. Please run on it:'), ' ', h('code', { class: 'mono' }, 'sudo vr-server setup'))),
         s.online && r && why(s, r),
         !s.online && s.seen && h('p', { class: 'muted' }, `Last seen: ${fmt.date(s.seen)}`),
-        hh && panels.of(s),
-        hh && details(s, r, hh),
+        hh && (s.online
+          ? h('div', { class: `server-body ${panel ? '' : 'one'}` }, panel, details(s, r, hh))
+          : h('details', { class: 'server-details', open: open.has(s.id), ontoggle: (e) => { e.target.open ? open.add(s.id) : open.delete(s.id); } }, h('summary', null, 'Details'), details(s, r, hh))),
         h('div', { class: 'row mt' },
           s.online
             ? [h('button', { class: 'btn', onclick: () => off(s) }, icon('power'), 'Switch off'),
@@ -156,19 +175,23 @@ export default {
                 ? h('button', { class: 'btn', onclick: () => act('hold', { id: s.id, minutes: 0 }) }, icon('clock'), 'No longer keep on')
                 : h('button', { class: 'btn', onclick: () => hold(s) }, icon('clock'), 'Keep on …'),
               s.console && h('button', { class: 'btn', disabled: !r?.tasks?.console, title: r?.tasks?.console ? null : 'The console has to be allowed on the server first: sudo vr-server setup', onclick: () => openServerConsole(s) }, icon('terminal'), 'Console')]
-            : h('button', { class: 'btn primary', disabled: s.waking || (!s.mac && !s.bmc), onclick: () => act('wake', { id: s.id }) }, icon('power'), 'Switch on'),
+            : silent
+              ? h('button', { class: 'btn', onclick: () => bmc.off(b) }, icon('power'), 'Switch off')
+              : h('button', { class: 'btn primary', disabled: s.waking || (!s.mac && !b), onclick: () => act('wake', { id: s.id }) }, icon('power'), 'Switch on'),
           h('div', { class: 'spacer' }),
+          !b && h('button', { class: 'btn', onclick: () => bmc.add(s) }, icon('plus'), 'Remote management'),
           iconBtn('edit', 'Edit', () => edit(s)),
           iconBtn('trash', 'Remove', async () => {
             if (await confirmDialog({ title: 'Remove this server?', text: 'The router and the server forget each other. The server keeps running and no longer switches itself off. Saved jobs for it are deleted, nothing on the server is.', confirm: 'Remove', danger: true })) act('remove', { id: s.id });
-          })));
+          })),
+        b && bmc.part(b));
     }
 
     // Why it is on, and when it goes off: the question the whole page is about
     function why(s, r) {
       const rs = r.reasons || [];
       if (rs.length) {
-        return h('div', { class: 'mt' }, h('strong', null, 'Needed at the moment'),
+        return h('div', null, h('strong', null, 'Needed at the moment'),
           rs.map((x) => h('div', { class: 'row' }, h('span', { class: `dot ${x.kind === 'unknown' ? 'warn' : 'ok'}` }), reasonText(x))));
       }
       return h('p', null, t('Nothing needs this server at the moment.'), ' ',
@@ -182,7 +205,7 @@ export default {
 
     function details(s, r, x) {
       const vols = (x.volumes || []).filter((v) => v.total > 0 || v.state);
-      return h('dl', { class: 'kv mt' },
+      return h('dl', { class: 'kv' },
         kv('Tasks', h('div', { class: 'row' }, s.backup && h('a', { href: '#/backup' }, badge('Backup', 'ok')), s.jobs && badge('Processing', 'ok'), s.jobs?.docker && badge('Containers'), s.console && badge('Console'), !s.backup && !s.jobs && !s.console && '–')),
         kv('Mode', modeLabel(s.shutdown)),
         vols.map((v) => kv(h('span', { class: 'mono' }, v.name), h('div', null,
@@ -238,7 +261,7 @@ export default {
       });
     }
 
-    const refresh = async () => { await load(); await panels.load(); await jobs.load(); await management.load(); };
+    const refresh = async () => { await load(); await panels.load(); await jobs.load(); await bmc.load(); };
     refresh();
     return every(3000, refresh);
   },

@@ -267,6 +267,15 @@ a.hint-item:hover .hint-title { color: var(--accent); }
 .monitor-stats .stat-value { font-size: 17px; line-height: 24px; white-space: nowrap; }
 .kpis { gap: 40px; }
 .health-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 16px; margin-top: 12px; }
+.servers { display: grid; gap: 16px; margin: 16px 0; }
+.server-body { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 0 40px; margin-top: 16px; align-items: start; }
+.server-body.one { grid-template-columns: minmax(0, 1fr); }
+.server-body > .load { margin-top: 0; }
+.server-body > .load > .load-head { margin-top: 0; }
+.server-body > .kv { margin-top: -11px; }
+.server-details > summary { color: var(--muted); cursor: pointer; }
+.server-bmc { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 16px; padding-top: 16px; border-top: 1px solid var(--hair); }
+.server-bmc > .spacer { flex: 1 1 260px; min-width: 0; }
 .load-now { display: none; grid-template-columns: 1fr 1fr; gap: 8px 24px; }
 .load.no-history .load-now { display: grid; }
 .load.no-history .load-head, .load.no-history .graph { display: none; }
@@ -539,5 +548,6 @@ pre.term { margin: 0; padding: 14px 16px; height: 62vh; overflow: auto; border-r
   .card-head h2 { flex: 1 1 auto; }
   .card-head > .grow { flex-basis: 100%; }
 }
+@media (max-width: 1100px) { .server-body { grid-template-columns: minmax(0, 1fr); gap: 24px; } }
 @media (max-width: 480px) { .load-now { grid-template-columns: 1fr; } }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }

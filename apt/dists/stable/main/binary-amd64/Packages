@@ -162,6 +162,24 @@ Description: Router built from an unmodified Ubuntu Server
 
 Package: vanilla-router
 Architecture: amd64
+Version: 0.0.19
+Priority: optional
+Section: net
+Maintainer: vanilla-router <vanilla-router@invalid>
+Depends: ubuntu-minimal, systemd-resolved, ca-certificates, nftables, dnsmasq-base, ppp, btrfs-progs, chrony, openssh-server, openssh-client, rsync, unattended-upgrades, apparmor, ethtool, iproute2, samba, docker.io, docker-compose-v2, git
+Filename: pool/main/v/vanilla-router/vanilla-router_0.0.19_amd64.deb
+Size: 7412004
+MD5sum: dec9474b7a5da9aaf74a9c61d37f920c
+SHA1: 858d5e398ec2ecdf49b0eaf8a33988e4e558ece8
+SHA256: c6a375da5e26486fbc2cc3c4646005923d64b9c34b2dae76611ecda91ceda874
+SHA512: f7b175161a3c99354dcdec2b6b863b8951ad462c8cbe4aced862ec341d329a133b048f0f20d50b1e770cee7f61861020cdda29c05c1e42ae523ecd86a0a62f4e
+Homepage: https://github.com/jacob3141/vanilla-router
+Description: Router built from an unmodified Ubuntu Server
+ Generates network, firewall, DNS and DHCP from a single configuration file
+ (/etc/vanilla-router/config.json) and applies changes checked and with rollback.
+
+Package: vanilla-router
+Architecture: amd64
 Version: 0.0.5
 Priority: optional
 Section: net
@@ -264,6 +282,25 @@ MD5sum: cc45f109d07b19cad10e89c8b7f90799
 SHA1: a58f9084512a54cc89d93c65b1bf95ed38b7229c
 SHA256: 8241e06fecbe393103efc884c444f318549cd4432079507881dc7e0b1d9d8006
 SHA512: c3b923cfdfe02a014a8fe9a10dc6fb707bcbb201674811787be89e5d839bf07b476a8f68257d230e013047909271de275c28c6256167a9a8ccea53a3d7211db6
+Homepage: https://github.com/jacob3141/vanilla-router
+Description: Connects a server with the vanilla-router of its home network
+ The router switches the server on when it is needed and shows how it is doing. The server switches itself off
+ when nothing needs it any more. Connect it with: vr-server pair
+
+Package: vanilla-server
+Architecture: amd64
+Version: 0.0.19
+Priority: optional
+Section: net
+Maintainer: vanilla-router <vanilla-router@invalid>
+Depends: ethtool, libpam-systemd (>= 257), systemd, unattended-upgrades
+Conflicts: vanilla-router
+Filename: pool/main/v/vanilla-server/vanilla-server_0.0.19_amd64.deb
+Size: 2357272
+MD5sum: fc0edacfe35bd778655d9cb4d3997785
+SHA1: ab1f3395415ee26a798bf0d2814c411f2071c6c7
+SHA256: f916f3b6de378ce173b37f0e2d1e95266112d69711012a6c48b25a30510772fc
+SHA512: e906630a320b602e688932bfdbae787581bc280a4d0fd56854816653c5e2d1f50e90b6519324fdc471f22a28266ec02503c3dd1192b1826b8fe13ab865d67c31
 Homepage: https://github.com/jacob3141/vanilla-router
 Description: Connects a server with the vanilla-router of its home network
  The router switches the server on when it is needed and shows how it is doing. The server switches itself off

@@ -4,31 +4,31 @@ Hash: SHA512
 Architectures: amd64
 Codename: stable
 Components: main
-Date: Sun, 27 Dec 2026 20:42:59 +0000
+Date: Wed, 30 Dec 2026 15:58:30 +0000
 Description: vanilla-router updates
 Label: vanilla-router
 Origin: vanilla-router
 Suite: stable
 MD5Sum:
- c16223f0713f89151c492baf00097ad1              188 Release
- 0d2e8556d0c56160cf6ed0d494ce24dd            15017 main/binary-amd64/Packages
- fd248c85da7bbac0e76a882bb06decaf             3521 main/binary-amd64/Packages.gz
+ 90cbbb8ad0a65d622501346260178028              188 Release
+ 7cbcd7f4ba0fdd93cc89f1a814c9ded4            16983 main/binary-amd64/Packages
+ 54e539501ce263985bc88a17bb50d29b             3899 main/binary-amd64/Packages.gz
 SHA1:
- 3d2465457cd0bd623172909c29576666ee83ffeb              188 Release
- fd1cec33a7d654b6dee1c57290140c2d59014a24            15017 main/binary-amd64/Packages
- 58404692ddc56ad5cc8d75b9daef2915a9a2ccf4             3521 main/binary-amd64/Packages.gz
+ 03d85ec509aeb6544354aa2f6d49f44278d9fce9              188 Release
+ 7c2bf4a6b2f49e631a6baf25bf870d3fe589dbc6            16983 main/binary-amd64/Packages
+ 439b8e7ca3fe10c2d7a9019a32cc343edb23cf23             3899 main/binary-amd64/Packages.gz
 SHA256:
- e9594852381780e01d2aebbb4f25988cd5f7b0eddc4cce9f27d104d96b977cbc              188 Release
- 57083ff178be887173d3439d0178513ced45328cf4d773cf122f5c698810485a            15017 main/binary-amd64/Packages
- 35d7a22628209d38b7947b314368f3594c5a1a4fc8c28a416b46c7542782705d             3521 main/binary-amd64/Packages.gz
+ b8acab79e7eacf59b9cc7224e932d466c191545f504012cc6a7a49d626ca0f2e              188 Release
+ d47a637440bf7433454add5103559db5d9b4d99ff72a50ad58f21d55b0639e59            16983 main/binary-amd64/Packages
+ 372b98db1110518f9b6d02fc930fd4e3d285d1d28616367da6b811382c60c6a4             3899 main/binary-amd64/Packages.gz
 SHA512:
- 98401d9ad99185df9c86515bfdf2f60390f9a182449448a773119973f531eb9eddbbc00794954775b0c9ac83e3551a50b9bd998348591374cbdf937ad994e789              188 Release
- 447b8ca31e0afcf6984713dda29dcb85232ca289057433fcff70a0b3d548897af88f98eb72fa49a0fa059768ef69134900107c0103d8623c89657f16d1709fd0            15017 main/binary-amd64/Packages
- aae43e17cb35dbb502603fa1afd17d9de876cce13a3d8e3db0f558c461af29c30db5f7fb430c037be273211bcf806b8c1c23af9876fe63171f5c00de9c351584             3521 main/binary-amd64/Packages.gz
+ 26597a7ebc931f3986b33bc7327817774dc844199c4dde43e277498991b4b1a15d5b27ceed69417856f1733882d4e15192e6f30faae2f31e1c8816382feb12a4              188 Release
+ 95a85ecc9caae157d19993e1ac3171999b936005aee5993181c384cb228b53e13fc504cd98214cece556dee5e9551bd460723995e553439d009e391e2cff2479            16983 main/binary-amd64/Packages
+ 2c642b8aab77a8899347c64632d74ef965e7219ea52c755b2f03795b4aa8a0a4dda86bbbbf3a88a191f3d56eb03fd7d141bc6f07f2ff8dc416b9db3e89151956             3899 main/binary-amd64/Packages.gz
 -----BEGIN PGP SIGNATURE-----
 
-iHUEARYKAB0WIQRLUBUqZrx6msAlX1qY973iMEwKrgUCazF4UwAKCRCY973iMEwK
-rqlZAQC0Bqyo1d01PbKlNQ3ceieq3t7789Pjai/Bmb54GBFOOQEA0WnT1AshPGoU
-UNRJ4EFNZPjJDBGFbf/pNC957kclLwE=
-=kHW4
+iHUEARYKAB0WIQRLUBUqZrx6msAlX1qY973iMEwKrgUCazUqJgAKCRCY973iMEwK
+rsDHAP9suTEFH8lcCB+6SJmHNfn8TQKDYCo7li5wls55tmcZjAEA/dxerM+SaTiJ
+9l4YwPMj7q87D1Yl1uhKAQ81yDoXKAw=
+=MNZ4
 -----END PGP SIGNATURE-----

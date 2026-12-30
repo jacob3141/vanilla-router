@@ -44,6 +44,8 @@ type Config struct {
 	Servers []Server `json:"servers,omitempty"`
 	// Management: iLO, iDRAC and other remote managements (PLAN.md 3.13.6), optional.
 	Management []BMC `json:"management,omitempty"`
+	// Jobs: saved work for servers (PLAN.md 3.13.3), optional.
+	Jobs []Job `json:"jobs,omitempty"`
 }
 
 // System holds general settings.

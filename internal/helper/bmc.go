@@ -390,7 +390,10 @@ func (s *Server) registerBMC() {
 
 	// Starts the server from the boot medium. The medium asks at the server's screen before it erases a disk.
 	s.handle("bmc.setup", func(ctx context.Context, raw json.RawMessage) (any, error) {
-		var p idParam
+		var p struct {
+			ID     string        `json:"id"`
+			Preset *ServerPreset `json:"preset"` // what the new server is for
+		}
 		if err := decode(raw, &p); err != nil {
 			return nil, err
 		}
@@ -411,6 +414,12 @@ func (s *Server) registerBMC() {
 			return nil, Userf("This is already running.")
 		}
 		s.bmcs.jobs[b.ID] = bmcJob{Step: "download"}
+		if p.Preset != nil {
+			p.Preset.at, p.Preset.BMC = time.Now(), b.ID
+			s.live.mu.Lock()
+			s.live.preset = p.Preset
+			s.live.mu.Unlock()
+		}
 		go func() {
 			if err := s.startMedium(context.Background(), b, "http://"+router.String()+MediumPath); err != nil {
 				s.bmcStep(b.ID, func(j *bmcJob) { j.Error = err.Error() })

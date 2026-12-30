@@ -33,6 +33,9 @@ type fakeServer struct {
 	allowed bool
 	offs    []bool // force of each poweroff
 	refuse  error
+	tasks   servers.Tasks
+	jobs    map[string]*JobState // what systemd would know
+	started []config.Job
 }
 
 func (f *fakeServer) call(_ context.Context, r Request) (Response, error) {
@@ -45,7 +48,25 @@ func (f *fakeServer) call(_ context.Context, r Request) (Response, error) {
 		f.offs = append(f.offs, r.Force)
 		return Response{}, nil
 	}
-	return Response{Look: &Look{Allowed: f.allowed, Reasons: append([]servers.Reason{}, f.reasons...)}}, nil
+	switch r.Action {
+	case "job.start":
+		if r.Job.Command == "refused" {
+			return Response{Error: "no"}, errors.New("no")
+		}
+		f.started = append(f.started, *r.Job)
+		f.jobs[r.Job.ID] = &JobState{ID: r.Job.ID, Name: r.Job.Name, State: servers.JobRunning}
+		return Response{}, nil
+	case "job.stop", "job.clean":
+		delete(f.jobs, r.ID)
+		return Response{}, nil
+	case "job.log":
+		return Response{Log: "log of " + r.ID + "\n"}, nil
+	}
+	l := &Look{Allowed: f.allowed, Reasons: append([]servers.Reason{}, f.reasons...), Tasks: f.tasks, Jobs: []JobState{}}
+	for _, j := range f.jobs {
+		l.Jobs = append(l.Jobs, *j)
+	}
+	return Response{Look: l}, nil
 }
 
 func (f *fakeServer) set(rs ...servers.Reason) { f.mu.Lock(); f.reasons = rs; f.mu.Unlock() }
@@ -262,7 +283,7 @@ func TestOtherVersions(t *testing.T) {
 		t.Errorf("newer server: %d %v", st, err)
 	}
 	var o servers.Orders
-	if err := json.Unmarshal([]byte(`{"revision":"1","shutdown":"woken","jobs":[1,2],"grace":5}`), &o); err != nil || o.Grace != 5 {
+	if err := json.Unmarshal([]byte(`{"revision":"1","shutdown":"woken","moons":[1,2],"grace":5}`), &o); err != nil || o.Grace != 5 {
 		t.Errorf("newer router: %v", err)
 	}
 }

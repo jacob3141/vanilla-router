@@ -80,7 +80,7 @@ func oriented(q poly) poly {
 }
 
 func strokePolys(pa Path, width, px float64) []poly {
-	w := width * scale * px / Size / 2
+	w := width * px / Size / 2
 	lines, closed := pa.flatten(px)
 	var out []poly
 	circle := func(c Pt) poly {
@@ -195,13 +195,22 @@ func addSpan(row []float64, xa, xb float64) {
 	}
 }
 
+func mix(a, b color.NRGBA, f float64) color.NRGBA {
+	m := func(x, y uint8) uint8 { return uint8(math.Round(float64(x) + f*(float64(y)-float64(x)))) }
+	return color.NRGBA{m(a.R, b.R), m(a.G, b.G), m(a.B, b.B), m(a.A, b.A)}
+}
+
 // Render draws the logo in n × n pixels.
 func Render(n int) *image.NRGBA {
 	px := float64(n)
 	// premultiplied color
 	buf := make([][4]float64, n*n)
-	paint := func(cov []float64, c color.NRGBA) {
+	paint := func(cov []float64, top, bottom color.NRGBA) {
+		c := top
 		for i, v := range cov {
+			if bottom.A != 0 && i%n == 0 {
+				c = mix(top, bottom, (float64(i/n)+0.5)/px)
+			}
 			a := v * float64(c.A) / 255
 			if a == 0 {
 				continue
@@ -213,24 +222,12 @@ func Render(n int) *image.NRGBA {
 			d[3] = a + d[3]*(1-a)
 		}
 	}
-	for _, l := range Layers() {
-		var clip []float64
-		if l.Clip != nil {
-			clip = coverage(fillPolys(l.Clip, px), n)
-		}
-		apply := func(cov []float64) []float64 {
-			if clip != nil {
-				for i := range cov {
-					cov[i] *= clip[i]
-				}
-			}
-			return cov
-		}
+	for _, l := range Layers(n <= SmallMax) {
 		if l.Fill.A != 0 {
-			paint(apply(coverage(fillPolys(l.Path, px), n)), l.Fill)
+			paint(coverage(fillPolys(l.Path, px), n), l.Fill, l.Fill2)
 		}
 		if l.Stroke.A != 0 {
-			paint(apply(coverage(strokePolys(l.Path, l.Width, px), n)), l.Stroke)
+			paint(coverage(strokePolys(l.Path, l.Width, px), n), l.Stroke, color.NRGBA{})
 		}
 	}
 	img := image.NewNRGBA(image.Rect(0, 0, n, n))

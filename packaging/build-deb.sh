@@ -29,6 +29,7 @@ install -Dm644 packaging/sysusers.d/vanilla-router.conf "$STAGE/usr/lib/sysusers
 install -Dm644 packaging/sysctl.d/90-vr-ping.conf "$STAGE/usr/lib/sysctl.d/90-vr-ping.conf"
 install -Dm644 packaging/tmpfiles.d/vanilla-router.conf "$STAGE/usr/lib/tmpfiles.d/vanilla-router.conf"
 install -Dm644 LICENSE "$STAGE/usr/share/doc/vanilla-router/copyright"
+install -Dm644 web/static/fonts/OFL.txt "$STAGE/usr/share/doc/vanilla-router/copyright.Inter"
 # The boot medium for servers (image/build-server.sh) is not in the package. The router downloads it when it is needed and
 # checks it with this checksum, which the signature of the package source covers.
 MEDIUM=dist/vanilla-server-$VERSION.iso

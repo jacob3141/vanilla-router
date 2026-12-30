@@ -247,3 +247,47 @@ func TestServerScript(t *testing.T) {
 		t.Error("placeholder left")
 	}
 }
+
+func TestLoadHistory(t *testing.T) {
+	l, now := newServerLive(), time.Unix(1_800_000_000, 0)
+	at := func(minutes int) int64 { return now.Add(time.Duration(minutes) * time.Minute).Unix() }
+	l.addLoad("a", []servers.Sample{{at(-3000), 1}, {at(-3), 1}, {at(-2), 5000}, {at(-1), 3, 0, -5}, {at(-1), 7}, {at(60), 9}}, now)
+	l.addLoad("a", []servers.Sample{{at(-3), 1}, {at(0), 8}}, now) // the first one is known
+	if got := l.load["a"]; len(got) != 3 || got[1][1] != 7 || got[2][1] != 8 {
+		t.Errorf("%v", got)
+	}
+	var day []servers.Sample
+	for i := range servers.MaxSamples {
+		day = append(day, servers.Sample{at(i - servers.MaxSamples), int64(i % 5)})
+	}
+	got := thin(day, at(-60))
+	if len(got) < 60+276 || len(got) > 60+278 || got[10][1] != 2 || got[len(got)-1] != day[len(day)-1] {
+		t.Errorf("%d %v", len(got), got[10])
+	}
+	l.forget("a")
+	if len(l.load) != 0 {
+		t.Error("not forgotten")
+	}
+}
+
+// Nobody can read a console for ever that no browser looks at, and one no server answers ends.
+func TestConsoleSweep(t *testing.T) {
+	tt := termTable{sessions: map[string]*termSession{}}
+	a, _ := tt.add(&termSession{server: "x"})
+	b, _ := tt.add(&termSession{server: "x"})
+	tt.sessions[b].attached = true
+	if list, open := tt.waiting("x"); len(list) != 1 || list[0].ID != a || !open {
+		t.Errorf("%v %v", list, open)
+	}
+	if list, open := tt.waiting("y"); len(list) != 0 || open {
+		t.Error("another server gets it")
+	}
+	tt.sweep(time.Now().Add(time.Minute))
+	if tt.sessions[a].alive || !tt.sessions[b].alive || len(tt.sessions[a].buf) == 0 {
+		t.Error("a server that does not answer")
+	}
+	tt.sweep(time.Now().Add(time.Hour))
+	if len(tt.sessions) != 0 {
+		t.Error("forgotten consoles stay open")
+	}
+}

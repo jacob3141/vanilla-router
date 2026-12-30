@@ -135,6 +135,7 @@ func (c *Config) Validate() error {
 	c.validateBackup(v)
 	c.validateServers(v)
 	c.validateBMCs(v)
+	c.validateJobs(v)
 	if c.Updates.RebootWindow != "" && !hhmmRe.MatchString(c.Updates.RebootWindow) {
 		v.add("updates.reboot_window", "please give the time as HH:MM")
 	}

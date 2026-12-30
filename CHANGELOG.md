@@ -2,6 +2,24 @@
 
 Pre-releases: **not ready for production use**. See [the status](docs/architecture.md#15-status-what-has-been-tested-for-real).
 
+## Unreleased
+
+### Added
+
+- Servers have tasks: Backup, Processing, or both. You choose them, together with the mode (on demand, off whenever idle, always on), while provisioning or connecting a server, and can change them later. New tasks take effect once you run `sudo vr-server setup` on the server.
+- Jobs: servers with the task Processing do work that the router hands to them, as commands or as Docker containers. There is a queue with the output of every run, limits for processors, memory and time, and saved jobs with a schedule. The router switches the server on for a job. On the command line: `vrctl job`.
+- Console: a terminal on the page Servers with the server's own login prompt. The router stores no credentials for it, and the server opens no port. It is off until you choose it for a server and allow it there with `sudo vr-server setup`.
+- Load of the servers as bars and as lines over the last hour, six hours or day: processors, memory, network and disks.
+
+### Changed
+
+- New design of the web interface, light and dark, on computers and phones, with its own font (Inter).
+- New logo: a scoop of vanilla ice cream in a cone of Wi-Fi arcs.
+- The quick search also finds pages by their German names, and more texts are translated.
+- Terminals in the web interface accept accents, dead keys and the keyboard of a phone.
+- A server that was installed anew takes its old place when it connects again.
+- Remote management: the button that starts the boot medium is now called "Provision with vanilla-server".
+
 ## 0.0.18 (2026-12-27)
 
 ### Added

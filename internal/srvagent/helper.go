@@ -15,6 +15,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -22,8 +24,9 @@ import (
 	"vanilla-router/internal/servers"
 )
 
-// The helper is the only part that runs as root (D-04). It has three actions and no parameters worth attacking: look
-// at what only root may see, remember how long the owner wants the server on, switch off.
+// The helper is the only part that runs as root (D-04). It has a fixed list of actions: look at what only root may see,
+// remember how long the owner wants the server on, switch off, open a login prompt, and start, stop and read jobs. Jobs only run if this server
+// was set up for them, and never as root.
 
 const (
 	HelperSocket = "/run/vr-server-helper/helper.sock"
@@ -54,13 +57,17 @@ func loadLocal(p string) (l Local, err error) {
 
 // Request and Response are one line of JSON each.
 type Request struct {
-	Action string    `json:"action"` // look, hold or poweroff
-	Until  time.Time `json:"until,omitzero"`
-	Force  bool      `json:"force,omitempty"`
+	Action  string           `json:"action"` // look, hold, poweroff console or job.…
+	Until   time.Time        `json:"until,omitzero"`
+	Force   bool             `json:"force,omitempty"`
+	ID      string           `json:"id,omitempty"`
+	Job     *config.Job      `json:"job,omitempty"`
+	Console *servers.Console `json:"console,omitempty"`
 }
 type Response struct {
 	Error string `json:"error,omitempty"`
 	Look  *Look  `json:"look,omitempty"`
+	Log   string `json:"log,omitempty"`
 }
 
 // Look is what only root sees.
@@ -69,6 +76,8 @@ type Look struct {
 	Reasons []servers.Reason `json:"reasons"`
 	Volumes []servers.Volume `json:"volumes"` // pools with their state
 	WOL     string           `json:"wol"`
+	Tasks   servers.Tasks    `json:"tasks"`
+	Jobs    []JobState       `json:"jobs"` // nil = could not be read
 }
 
 // Commands runs programs. The tests replace it.
@@ -105,6 +114,10 @@ type Helper struct {
 	Log    *slog.Logger
 	Port   func() string // network port for Wake-on-LAN, empty = none or not known yet
 	wolSet string
+
+	consoles     atomic.Int32
+	startConsole func(unit, tty string, c servers.Console) *exec.Cmd // for tests
+	mu           sync.Mutex
 }
 
 func (h *Helper) unknown(what string, err error) servers.Reason {
@@ -223,6 +236,20 @@ func (h *Helper) look(ctx context.Context) Look {
 		l.Reasons = append(l.Reasons, h.unknown("hold", err))
 	}
 
+	if l.Tasks, err = loadTasks(h.Root + TasksFile); err != nil {
+		l.Reasons = append(l.Reasons, h.unknown("tasks", err))
+	} else if l.Tasks.Jobs == "" {
+		l.Jobs = []JobState{} // not asked to do any
+	} else if l.Jobs, err = h.jobStates(ctx); err != nil {
+		l.Jobs = nil
+		l.Reasons = append(l.Reasons, h.unknown("jobs", err))
+	}
+	for _, j := range l.Jobs {
+		if j.State == servers.JobRunning {
+			l.Reasons = append(l.Reasons, servers.Reason{Kind: servers.ReasonJob, Detail: j.Name})
+		}
+	}
+
 	l.WOL = h.wol(ctx, l.Allowed)
 	return l
 }
@@ -331,6 +358,9 @@ func (h *Helper) handle(ctx context.Context, uid int, r Request) Response {
 		}
 		return fail(h.setHold(r.Until))
 	}
+	if strings.HasPrefix(r.Action, "job.") {
+		return h.handleJob(ctx, r)
+	}
 	return Response{Error: "unknown action"}
 }
 
@@ -359,8 +389,7 @@ func (h *Helper) Serve(ctx context.Context) error {
 			}
 			return err
 		}
-		// One after the other: looking twice at the same time would only cost
-		h.serveConn(ctx, c.(*net.UnixConn))
+		go h.serveConn(ctx, c.(*net.UnixConn))
 	}
 }
 
@@ -373,10 +402,22 @@ func (h *Helper) serveConn(ctx context.Context, c *net.UnixConn) {
 	}
 	c.SetDeadline(time.Now().Add(2 * time.Minute))
 	var r Request
-	if err := json.NewDecoder(io.LimitReader(c, 4096)).Decode(&r); err != nil {
+	in := bufio.NewReaderSize(c, 256<<10) // the longest line it takes
+	line, err := in.ReadSlice('\n')
+	if err == nil {
+		err = json.Unmarshal(line, &r)
+	}
+	if err != nil {
 		json.NewEncoder(c).Encode(Response{Error: "unreadable request"})
 		return
 	}
+	if r.Action == "console" {
+		h.serveConsole(ctx, c, in, r.Console)
+		return
+	}
+	// One after the other: looking twice at the same time would only cost
+	h.mu.Lock()
+	defer h.mu.Unlock()
 	json.NewEncoder(c).Encode(h.handle(ctx, uid, r))
 }
 

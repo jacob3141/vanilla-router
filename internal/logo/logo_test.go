@@ -28,39 +28,39 @@ func TestFilesUpToDate(t *testing.T) {
 }
 
 func TestSVGWellFormed(t *testing.T) {
-	d := xml.NewDecoder(bytes.NewReader(SVG()))
-	for {
-		_, err := d.Token()
-		if err != nil {
-			if err != io.EOF {
-				t.Fatal(err)
+	for _, data := range [][]byte{SVG(), SmallSVG()} {
+		d := xml.NewDecoder(bytes.NewReader(data))
+		for {
+			_, err := d.Token()
+			if err != nil {
+				if err != io.EOF {
+					t.Fatal(err)
+				}
+				break
 			}
-			break
 		}
 	}
 }
 
 func TestRender(t *testing.T) {
-	img := Render(64)
-	// Corners transparent, center of the scoop cream-colored, cone golden at the bottom
-	if img.NRGBAAt(0, 0).A != 0 || img.NRGBAAt(63, 63).A != 0 {
-		t.Error("corners not transparent")
-	}
-	at := func(x, y float64) Pt { return tr(Pt{x, y}, 64) }
-	q := at(150, 80)
-	if c := img.NRGBAAt(int(q.X), int(q.Y)); c != Vanilla {
-		t.Errorf("scoop: %v", c)
-	}
-	q = at(128, 220)
-	if c := img.NRGBAAt(int(q.X), int(q.Y)); c != Brown {
-		t.Errorf("cone: %v", c)
-	}
-	// The logo has exactly two colors.
-	for _, l := range Layers() {
-		for _, c := range []color.NRGBA{l.Fill, l.Stroke} {
-			if c.A != 0 && c != Vanilla && c != Brown {
-				t.Errorf("third color %v", c)
-			}
+	for _, n := range []int{16, SmallMax, 64, 256} {
+		img := Render(n)
+		if img.NRGBAAt(0, 0).A != 0 || img.NRGBAAt(n-1, n-1).A != 0 {
+			t.Errorf("%d: corners not transparent", n)
+		}
+		at := func(x, y float64) color.NRGBA {
+			q := tr(Pt{x, y}, float64(n))
+			return img.NRGBAAt(int(q.X), int(q.Y))
+		}
+		if c := at(128, 80); c != Scoop {
+			t.Errorf("%d: scoop: %v", n, c)
+		}
+		// The outermost arc of the cone, and the tile next to it
+		if c := at(128, 135); c != Cone {
+			t.Errorf("%d: cone: %v", n, c)
+		}
+		if c := at(30, 128); c.A != 0xFF || c.R < TileBottom.R || c.B < TileBottom.B || c.B > TileTop.B {
+			t.Errorf("%d: tile: %v", n, c)
 		}
 	}
 	if _, err := png.Decode(bytes.NewReader(PNG(32))); err != nil {

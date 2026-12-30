@@ -15,12 +15,14 @@ const MaxServers = 32
 // Server is a computer in the home network that runs the package vanilla-server (PLAN.md 3.13). It connects to the
 // router by itself and is known by its key. When it may switch off is decided here, whether it does is decided there.
 type Server struct {
-	ID        string `json:"id"`
-	Name      string `json:"name"`
-	MAC       string `json:"mac,omitempty"` // for Wake-on-LAN, and to recognize a backup server
-	PublicKey string `json:"public_key"`    // ed25519:<base64>
-	Shutdown  string `json:"shutdown"`      // ShutdownWoken, ShutdownAlways (when idle) or ShutdownNever
-	Grace     int    `json:"grace"`         // minutes without any reason to stay on
+	ID        string      `json:"id"`
+	Name      string      `json:"name"`
+	MAC       string      `json:"mac,omitempty"`     // for Wake-on-LAN, and to recognize a backup server
+	PublicKey string      `json:"public_key"`        // ed25519:<base64>
+	Shutdown  string      `json:"shutdown"`          // ShutdownWoken, ShutdownAlways (when idle) or ShutdownNever
+	Grace     int         `json:"grace"`             // minutes without any reason to stay on
+	Jobs      *ServerJobs `json:"jobs,omitempty"`    // the task "processing", nil = it takes no jobs
+	Console   bool        `json:"console,omitempty"` // a login prompt on the page Servers
 }
 
 // ServerByID returns a server or nil.
@@ -86,6 +88,16 @@ func (c *Config) validateServers(v *validator) {
 		}
 		if s.Grace < 1 || s.Grace > 1440 {
 			v.add(f("grace"), "please choose between 1 and 1440 minutes")
+		}
+		if s.Jobs != nil {
+			if err := CheckJobFolder(s.Jobs.Folder); err != nil {
+				v.add(f("jobs.folder"), "%s", err)
+			} else if b := c.BackupServerByMAC(s.MAC); b != nil && Overlap(b.Path, s.Jobs.Folder) {
+				v.add(f("jobs.folder"), "jobs must not reach the folder with the backups")
+			}
+			if s.Jobs.Parallel < 1 || s.Jobs.Parallel > 16 {
+				v.add(f("jobs.parallel"), "please choose between 1 and 16")
+			}
 		}
 		ids[s.ID], keys[s.PublicKey], macs[s.MAC] = true, true, true
 	}

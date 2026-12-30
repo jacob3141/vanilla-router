@@ -325,6 +325,7 @@ func pair(p *tui.Prompt) bool {
 	}
 	p.Say("%s\n", first)
 	choice, cancel := p.MenuAsync([]string{"Connect later"}, 0)
+	confirmed, incomplete := false, false
 	for {
 		select {
 		case <-choice:
@@ -333,8 +334,14 @@ func pair(p *tui.Prompt) bool {
 			}
 			cmd.Wait()
 			return false
-		case _, open := <-lines:
+		case l, open := <-lines:
 			if open {
+				if !confirmed { // from here on it prepares the tasks chosen on the router, which can install packages
+					confirmed, choice = true, nil
+					cancel()
+					p.Say("Connected. Preparing the server for its tasks …")
+				}
+				incomplete = incomplete || strings.HasPrefix(l, "Connected, but not completely set up")
 				continue
 			}
 			cancel()
@@ -343,6 +350,9 @@ func pair(p *tui.Prompt) bool {
 			if _, err := os.Stat(filepath.Join(target, "var/lib/vanilla-server/router.pub")); err != nil {
 				p.Say("The router refused, or the request has expired.")
 				return false
+			}
+			if incomplete {
+				p.Say("The server is not ready for its tasks yet. Sign in after the restart and run: sudo vr-server setup")
 			}
 			p.Say("Connected with the router.")
 			return true

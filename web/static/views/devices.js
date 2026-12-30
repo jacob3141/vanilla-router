@@ -99,9 +99,10 @@ export default {
 
     root.append(banner, h('section', { class: 'card' },
       h('div', { class: 'card-head' },
-        h('div', { class: 'row', style: { flex: '1', minWidth: '0' } }, h('div', { style: { flex: '1', minWidth: '220px', maxWidth: '420px' } }, search), viewSeg, counts),
+        h('div', { class: 'row grow' }, h('div', { style: { flex: '1', minWidth: '220px', maxWidth: '420px' } }, search), viewSeg),
         h('button', { class: 'btn', title: 'Download as a CSV file', onclick: exportCSV }, icon('download'), 'CSV'),
         h('button', { class: 'btn primary', onclick: async () => { if (await reservationDialog(null, pool)) { toast('Saved.'); load(true); } } }, icon('plus'), 'Fixed address')),
+      h('p', null, counts),
       h('div', { class: 'table-wrap' }, h('table', null,
         h('thead', null, h('tr', null, ['', 'Name', 'IP address', 'MAC address', 'Address', 'Last seen', ''].map((t) => h('th', null, t)))),
         tbody))));

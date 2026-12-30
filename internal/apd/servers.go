@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"net"
 	"net/http"
 	"time"
 
@@ -24,6 +25,12 @@ type (
 		PublicKey   string `json:"public_key"`
 		RouterNonce string `json:"router_nonce"`
 		Nonce       string `json:"nonce"`
+		Address     string `json:"address"`
+	}
+	// ServerJob is the parameter of srv.job.
+	ServerJob struct {
+		ID     string            `json:"id"`
+		Report servers.JobReport `json:"report"`
 	}
 	// ServerReport is the parameter of srv.report.
 	ServerReport struct {
@@ -49,6 +56,37 @@ func (s *Server) registerServers(m *http.ServeMux) {
 	m.HandleFunc("GET /v1/server/pair/status", s.withKey(s.serverPairStatus))
 	m.HandleFunc("GET /v1/server/orders", s.withPaired("srv.authorize", s.serverOrders))
 	m.HandleFunc("POST /v1/server/report", s.withPaired("srv.authorize", s.serverReport))
+	m.HandleFunc("GET /v1/server/setup", s.withPaired("srv.authorize", s.serverSetup))
+	m.HandleFunc("POST /v1/server/job", s.withPaired("srv.authorize", s.serverJob))
+	m.HandleFunc("GET /v1/server/console", s.withPaired("srv.authorize", s.serverConsole))
+}
+
+// serverSetup tells a server what it is for. It is asked by a person at that server, never by the service.
+func (s *Server) serverSetup(w http.ResponseWriter, r *http.Request, id string) {
+	var o servers.Setup
+	if err := s.Backend.Call(r.Context(), "srv.setup", map[string]string{"id": id}, &o); err != nil {
+		s.Log.Warn("setup", "server", id, "err", err)
+		fail(w, http.StatusServiceUnavailable, "try again later")
+		return
+	}
+	reply(w, o)
+}
+
+// maxJobBody: JSON writes some characters of the output as six.
+const maxJobBody = 6*servers.JobLogMax + 8<<10
+
+func (s *Server) serverJob(w http.ResponseWriter, r *http.Request, id string) {
+	var p servers.JobReport
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, maxJobBody)).Decode(&p); err != nil {
+		fail(w, http.StatusBadRequest, "unreadable request")
+		return
+	}
+	if err := s.Backend.Call(r.Context(), "srv.job", ServerJob{ID: id, Report: p}, nil); err != nil {
+		s.Log.Warn("job", "server", id, "err", err)
+		fail(w, http.StatusServiceUnavailable, "try again later")
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // readLoose accepts unknown fields: servers and router are updated at different times.
@@ -104,6 +142,7 @@ func (s *Server) serverReveal(w http.ResponseWriter, r *http.Request, key string
 		return
 	}
 	req := AddServerPairing{PairCommit: se.commit, PublicKey: key, RouterNonce: se.nonce, Nonce: p.APNonce}
+	req.Address, _, _ = net.SplitHostPort(r.RemoteAddr)
 	if err := s.Backend.Call(r.Context(), "srv.pairing.add", req, nil); err != nil {
 		s.Log.Warn("pairing refused", "err", err)
 		fail(w, http.StatusBadRequest, "pairing refused")

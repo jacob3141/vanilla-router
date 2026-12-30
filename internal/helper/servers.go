@@ -19,6 +19,7 @@ import (
 	"vanilla-router/internal/backup"
 	"vanilla-router/internal/bmc"
 	"vanilla-router/internal/config"
+	"vanilla-router/internal/jobs"
 	"vanilla-router/internal/pairing"
 	"vanilla-router/internal/servers"
 	"vanilla-router/internal/sys"
@@ -43,12 +44,15 @@ const (
 
 // serverLive is what the helper only keeps in memory: after a restart it knows it again within seconds.
 type serverLive struct {
-	mu     sync.Mutex
-	polled map[string]time.Time // last question for orders
-	waking map[string]time.Time
-	failed map[string]bool // the last attempt to switch it on got no answer
-	off    map[string]offOrder
-	watch  time.Time
+	mu      sync.Mutex
+	polled  map[string]time.Time // last question for orders
+	waking  map[string]time.Time
+	failed  map[string]bool // the last attempt to switch it on got no answer
+	off     map[string]offOrder
+	watch   time.Time
+	load    map[string][]servers.Sample // the last day, sent again by the servers after a restart of this program
+	history string
+	preset  *ServerPreset // chosen while starting the boot medium
 }
 
 type offOrder struct {
@@ -57,7 +61,7 @@ type offOrder struct {
 }
 
 func newServerLive() *serverLive {
-	return &serverLive{polled: map[string]time.Time{}, waking: map[string]time.Time{}, failed: map[string]bool{}, off: map[string]offOrder{}}
+	return &serverLive{polled: map[string]time.Time{}, waking: map[string]time.Time{}, failed: map[string]bool{}, off: map[string]offOrder{}, load: map[string][]servers.Sample{}, history: newID()}
 }
 
 func (l *serverLive) online(id string) bool {
@@ -74,6 +78,57 @@ func (l *serverLive) forget(id string) {
 	delete(l.waking, id)
 	delete(l.failed, id)
 	delete(l.off, id)
+	delete(l.load, id)
+}
+
+// addLoad keeps new samples in order. A server with a wrong clock has no place in the picture.
+func (l *serverLive) addLoad(id string, list []servers.Sample, now time.Time) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	have := l.load[id]
+	last := now.Add(-24 * time.Hour).Unix()
+	if n := len(have); n > 0 {
+		last = max(last, have[n-1][0])
+	}
+	for _, s := range list {
+		if s[0] <= last || s[0] > now.Add(5*time.Minute).Unix() || slices.ContainsFunc(s[1:], func(v int64) bool { return v < 0 || v > 1<<50 }) || s[1] > 1000 || s[2] > 1000 {
+			continue
+		}
+		have, last = append(have, s), s[0]
+	}
+	if n := len(have) - servers.MaxSamples; n > 0 {
+		have = slices.Clone(have[n:])
+	}
+	if len(have) > 0 {
+		l.load[id] = have
+	}
+}
+
+// thin averages everything older than from over five minutes. That is all a picture of a day can show, and it keeps the
+// answer small with many servers.
+func thin(list []servers.Sample, from int64) []servers.Sample {
+	var out []servers.Sample
+	for i := 0; i < len(list); {
+		s, n, at := list[i], int64(1), list[i][0]/300
+		if s[0] < from {
+			for ; i+int(n) < len(list) && list[i+int(n)][0]/300 == at; n++ {
+				for k, v := range list[i+int(n)] {
+					s[k] += v
+				}
+			}
+			for k := range s {
+				s[k] /= n
+			}
+		}
+		out = append(out, s)
+		i += int(n)
+	}
+	return out
+}
+
+func (s *Server) consoleOpen(id string) bool {
+	_, open := s.terms.waiting(id)
+	return open
 }
 
 func (s *Server) serverStore() servers.Store {
@@ -93,6 +148,9 @@ type ServerInfo struct {
 	Report      *servers.Report `json:"report"`
 	Backup      string          `json:"backup,omitempty"` // name of the backup server that this is
 	BMC         string          `json:"bmc,omitempty"`    // ID of its remote management
+	BackupPath  string          `json:"backup_path,omitempty"`
+	Setup       bool            `json:"setup"`  // still has to be set up for its tasks
+	Active      int             `json:"active"` // jobs that are running or waiting
 }
 
 func (s *Server) serverInfo(c *config.Config, x config.Server) ServerInfo {
@@ -109,10 +167,14 @@ func (s *Server) serverInfo(c *config.Config, x config.Server) ServerInfo {
 		i.Hold = st.Hold
 	}
 	if b := c.BackupServerByMAC(x.MAC); b != nil {
-		i.Backup = b.Name
+		i.Backup, i.BackupPath = b.Name, b.Path
 	}
 	if b := c.BMCByServer(x.ID); b != nil {
 		i.BMC = b.ID
+	}
+	i.Setup = setupNeeded(c, x, st.Report)
+	if d, err := s.jobs.Load(); err == nil {
+		i.Active = len(d.Active(x.ID))
 	}
 	s.live.mu.Lock()
 	defer s.live.mu.Unlock()
@@ -148,6 +210,7 @@ func (s *Server) changeServers(f func([]config.Server) ([]config.Server, error))
 	}
 	nc := *c
 	nc.Servers = list
+	nc.Jobs = slices.DeleteFunc(slices.Clone(c.Jobs), func(j config.Job) bool { return nc.ServerByID(j.Server) == nil })
 	nc.Management = slices.Clone(c.Management)
 	for i := range nc.Management { // the remote management of a removed server stays, it works without vanilla-server
 		if nc.ServerByID(nc.Management[i].Server) == nil {
@@ -181,7 +244,23 @@ func (s *Server) registerServers() {
 		if err != nil {
 			return nil, err
 		}
-		return map[string]any{"servers": out, "pairing": s.serverRequests(c, priv.Public().(ed25519.PublicKey)), "dry_run": s.cfg.DryRun}, nil
+		s.live.mu.Lock()
+		preset := s.live.preset
+		if preset != nil && time.Since(preset.at) > presetValid {
+			preset = nil
+		}
+		s.live.mu.Unlock()
+		return map[string]any{"servers": out, "pairing": s.serverRequests(c, priv.Public().(ed25519.PublicKey)), "preset": preset, "dry_run": s.cfg.DryRun}, nil
+	})
+
+	s.handle("servers.load.get", func(ctx context.Context, _ json.RawMessage) (any, error) {
+		s.live.mu.Lock()
+		defer s.live.mu.Unlock()
+		out := map[string][]servers.Sample{}
+		for id, list := range s.live.load {
+			out[id] = thin(list, time.Now().Add(-time.Hour).Unix())
+		}
+		return out, nil
 	})
 
 	// The overview must not make the servers report every few seconds, so this one does not count as watching.
@@ -217,8 +296,12 @@ func (s *Server) registerServers() {
 
 	s.handle("servers.pair", func(ctx context.Context, raw json.RawMessage) (any, error) {
 		var p struct {
-			ID   string `json:"id"`
-			Code string `json:"code"`
+			ID       string      `json:"id"`
+			Code     string      `json:"code"`
+			Name     string      `json:"name"`     // the rest is optional
+			Shutdown string      `json:"shutdown"` // the mode
+			Tasks    *TaskChoice `json:"tasks"`
+			BMC      string      `json:"bmc"` // its remote management
 		}
 		if err := decode(raw, &p); err != nil {
 			return nil, err
@@ -245,20 +328,50 @@ func (s *Server) registerServers() {
 		if r.Code != p.Code {
 			return nil, Userf("The code has changed. Please compare it again.")
 		}
-		if len(c.Servers) >= config.MaxServers {
+		if len(c.Servers) >= config.MaxServers && r.Replaces == "" {
 			return nil, Userf("At most %d servers are possible.", config.MaxServers)
 		}
 		x := config.Server{ID: newID(), Name: serverName(c, r.Hostname), PublicKey: r.publicKey, Shutdown: config.ShutdownWoken, Grace: defaultGrace}
-		if m, err := config.NormalizeMAC(r.MAC); err == nil && c.ServerByMAC(m) == nil {
+		if m, err := config.NormalizeMAC(r.MAC); err == nil {
 			x.MAC = m
 		}
+		// The same computer after a new installation takes its old place, with its jobs and its remote management
+		old := c.ServerByMAC(x.MAC)
+		if old != nil {
+			key := x.PublicKey
+			x = *old
+			x.PublicKey = key
+		}
 		// Whoever already lets the router switch this backup server off keeps that choice
-		if b := c.BackupServerByMAC(x.MAC); b != nil {
+		if b := c.BackupServerByMAC(x.MAC); b != nil && old == nil {
 			x.Name, x.Shutdown = b.Name, b.Shutdown
 		}
-		if err := s.changeServers(func(l []config.Server) ([]config.Server, error) { return append(l, x), nil }); err != nil {
+		if n := strings.TrimSpace(p.Name); n != "" {
+			x.Name = n
+		}
+		if p.Shutdown != "" {
+			x.Shutdown = p.Shutdown
+		}
+		if err := s.changeServer(ctx, func(nc *config.Config) (string, error) {
+			if o := nc.ServerByID(x.ID); o != nil {
+				*o = x
+			} else {
+				nc.Servers = append(nc.Servers, x)
+			}
+			if p.BMC != "" {
+				b := nc.BMCByID(p.BMC)
+				if b == nil || b.Server != "" {
+					return "", Userf("This remote management does not exist (any more).")
+				}
+				b.Server = x.ID
+			}
+			return x.ID, nil
+		}, p.Tasks, r.Address); err != nil {
 			return nil, err
 		}
+		s.live.mu.Lock()
+		s.live.preset = nil
+		s.live.mu.Unlock()
 		os.Remove(filepath.Join(s.Path(serverPairings), p.ID+".json"))
 		return map[string]string{"id": x.ID, "name": x.Name}, nil
 	})
@@ -279,11 +392,12 @@ func (s *Server) registerServers() {
 
 	s.handle("servers.set", func(ctx context.Context, raw json.RawMessage) (any, error) {
 		var p struct {
-			ID       string `json:"id"`
-			Name     string `json:"name"`
-			MAC      string `json:"mac"`
-			Shutdown string `json:"shutdown"`
-			Grace    int    `json:"grace"`
+			ID       string      `json:"id"`
+			Name     string      `json:"name"`
+			MAC      string      `json:"mac"`
+			Shutdown string      `json:"shutdown"`
+			Grace    int         `json:"grace"`
+			Tasks    *TaskChoice `json:"tasks"` // nil = as before
 		}
 		if err := decode(raw, &p); err != nil {
 			return nil, err
@@ -297,14 +411,14 @@ func (s *Server) registerServers() {
 		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		return nil, s.changeServers(func(l []config.Server) ([]config.Server, error) {
-			i := slices.IndexFunc(l, func(x config.Server) bool { return x.ID == p.ID })
-			if i < 0 {
-				return nil, Userf("This server does not exist (any more).")
+		return nil, s.changeServer(ctx, func(nc *config.Config) (string, error) {
+			x := nc.ServerByID(p.ID)
+			if x == nil {
+				return "", Userf("This server does not exist (any more).")
 			}
-			l[i].Name, l[i].MAC, l[i].Shutdown, l[i].Grace = strings.TrimSpace(p.Name), p.MAC, p.Shutdown, p.Grace
-			return l, nil
-		})
+			x.Name, x.MAC, x.Shutdown, x.Grace = strings.TrimSpace(p.Name), p.MAC, p.Shutdown, p.Grace
+			return x.ID, nil
+		}, p.Tasks, "")
 	})
 
 	s.handle("servers.remove", func(ctx context.Context, raw json.RawMessage) (any, error) {
@@ -324,6 +438,8 @@ func (s *Server) registerServers() {
 			return nil, err
 		}
 		s.serverStore().Remove(p.ID)
+		s.terms.removeServer(p.ID)
+		s.jobs.Update(func(d *jobs.Data) error { d.Fail(p.ID, "The server was removed.", time.Now()); return nil })
 		s.live.forget(p.ID)
 		return nil, nil
 	})
@@ -360,6 +476,9 @@ func (s *Server) registerServers() {
 		}
 		if !p.Force && s.backupNeeds(c, x) {
 			return nil, Userf("The router is backing up to this server right now.")
+		}
+		if !p.Force && s.jobsNeed(x) {
+			return nil, Userf("Jobs are still running on this server.")
 		}
 		if p.Force { // the owner decided anew
 			if err := s.serverStore().Update(x.ID, func(st *servers.State) error { st.Hold = time.Time{}; return nil }); err != nil {

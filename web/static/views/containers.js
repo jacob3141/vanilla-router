@@ -13,13 +13,13 @@ export default {
   subtitle: 'Docker containers on the router',
   render(root) {
     const banner = h('div');
-    const summary = h('div', { class: 'row', style: { marginBottom: '12px' } });
+    const summary = h('div', { class: 'row' });
     const grid = h('div', { class: 'grid cols-2' });
     const job = jobWatcher(root, () => { last = ''; load(); });
     let nets = { networks: [], parents: [] };
     let last = '';
     let updates = {};
-    root.append(banner, job.box, h('div', { class: 'row' }, summary, h('div', { class: 'spacer' }), h('button', { class: 'btn', onclick: checkUpdates }, icon('refresh'), 'Check for updates'), h('button', { class: 'btn primary', onclick: () => editor(null) }, icon('plus'), 'Container')), grid);
+    root.append(banner, job.box, h('div', { class: 'row home-toolbar' }, summary, h('div', { class: 'spacer' }), h('button', { class: 'btn', onclick: checkUpdates }, icon('refresh'), 'Check for updates'), h('button', { class: 'btn primary', onclick: () => editor(null) }, icon('plus'), 'Container')), grid);
 
     const portLabel = (name) => { const p = nets.parents.find((x) => x.name === name); return p ? `${PARENT_ROLE[p.role] || ''}${p.role === 'segment' || p.role === 'free' ? ` ${name}` : ''}` : name || ''; };
 

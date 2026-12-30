@@ -38,6 +38,80 @@ type Orders struct {
 	Hold     int64  `json:"hold,omitempty"` // seconds the owner wants it to stay on, counted from the answer
 	Watch    bool   `json:"watch"`          // somebody looks at the page, report often
 	Off      *Off   `json:"off,omitempty"`
+	// Jobs are all jobs this server has to do or to cancel right now. What is not in the list may be cleaned up.
+	Jobs []JobOrder `json:"jobs,omitempty"`
+	// Consoles are the terminals somebody has just opened on the page.
+	Consoles []Console `json:"consoles,omitempty"`
+	// History names the router's memory of the load. If it changes, the router wants all samples again.
+	History string `json:"history,omitempty"`
+}
+
+// Console is a terminal to be opened, with its size in characters.
+type Console struct {
+	ID   string `json:"id"`
+	Rows int    `json:"rows"`
+	Cols int    `json:"cols"`
+}
+
+// ValidSize limits the size of a terminal.
+func ValidSize(rows, cols int) bool { return rows >= 2 && rows <= 300 && cols >= 2 && cols <= 500 }
+
+// Sample is the load at one time, short because a day has many: Unix time, processors and memory in thousandths, then bytes
+// per second received, sent, read from and written to disks.
+type Sample [7]int64
+
+// MaxSamples is a day, one per minute.
+const MaxSamples = 24 * 60
+
+// JobOrder is one job for a server. The limits of the server itself still apply (F-SRV-06).
+type JobOrder struct {
+	config.Job
+	Started bool `json:"started"` // the server already reported it as running
+	Cancel  bool `json:"cancel,omitempty"`
+}
+
+// JobReport is what a server says about one job.
+type JobReport struct {
+	ID    string `json:"id"`
+	State string `json:"state"` // JobRunning, JobDone, JobFailed or JobCancelled
+	Exit  int    `json:"exit"`
+	Error string `json:"error,omitempty"` // why it failed, if it was not the program itself
+	Log   string `json:"log"`             // the end of its output
+}
+
+// States of a job.
+const (
+	JobWaiting   = "waiting"
+	JobRunning   = "running"
+	JobDone      = "done"
+	JobFailed    = "failed"
+	JobCancelled = "cancelled"
+)
+
+// JobLogMax is how much of a job's output is kept.
+const JobLogMax = 128 << 10
+
+// Setup is what a server is to be set up for. It is only fetched and applied by somebody at the server itself: while
+// pairing or with `vr-server setup`. A router that was taken over cannot push it.
+type Setup struct {
+	Backup  *BackupSetup       `json:"backup,omitempty"`
+	Jobs    *config.ServerJobs `json:"jobs,omitempty"`
+	Console bool               `json:"console,omitempty"` // a login prompt on the page
+}
+
+// BackupSetup prepares a server for the router's backups.
+type BackupSetup struct {
+	User string `json:"user"`
+	Path string `json:"path"`
+	Key  string `json:"key"`
+}
+
+// Tasks is what a server was set up for, as it says itself.
+type Tasks struct {
+	Backup  string `json:"backup,omitempty"` // folder of the backups
+	Jobs    string `json:"jobs,omitempty"`   // folder of the jobs
+	Docker  bool   `json:"docker,omitempty"`
+	Console bool   `json:"console,omitempty"`
 }
 
 // Off is the owner's button "Shut down". Force: despite the reasons the page showed.
@@ -55,6 +129,7 @@ const (
 	ReasonDisks   = "disks"   // scrub, resilver, rebuild
 	ReasonHold    = "hold"    // the owner wants it
 	ReasonRouter  = "router"  // the router works with it, for example a backup
+	ReasonJob     = "job"     // a job from the router runs, Detail is its name
 	ReasonUnknown = "unknown" // something could not be checked, Detail says what
 )
 
@@ -97,6 +172,7 @@ type Health struct {
 	Restart  bool      `json:"restart"`  // a restart is needed after updates
 	WOL      string    `json:"wol"`      // "on", "off" or "" (unknown)
 	Checked  time.Time `json:"checked,omitzero"`
+	Now      *Sample   `json:"now,omitempty"` // load since the last look, nil = not measured
 }
 
 // Report is what a server says about itself.
@@ -109,6 +185,9 @@ type Report struct {
 	Going   bool     `json:"going,omitempty"`
 	Error   string   `json:"error,omitempty"`
 	Health  Health   `json:"health"`
+	Tasks   *Tasks   `json:"tasks,omitempty"`    // nil = a version without tasks
+	HostKey string   `json:"host_key,omitempty"` // of its SSH server, so that the backups know it without a comparison
+	Samples []Sample `json:"samples,omitempty"`  // load the router does not have yet. It is not part of the state
 }
 
 // State is what the router remembers about one server.

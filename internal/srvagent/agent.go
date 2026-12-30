@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -34,14 +35,15 @@ const revokedAfter = 3 // a router that restores an old configuration may forget
 
 // Agent is the part without root rights.
 type Agent struct {
-	Peer    *link.Peer
-	Cmd     Commands
-	Root    string // prefix for files, empty on a real server
-	Boot    string
-	Version string
-	Status  string                                                 // file for the command line, empty = none
-	Call    func(ctx context.Context, r Request) (Response, error) // the helper
-	Log     *slog.Logger
+	Peer        *link.Peer
+	Cmd         Commands
+	Root        string // prefix for files, empty on a real server
+	Boot        string
+	Version     string
+	Status      string                                                                   // file for the command line, empty = none
+	Call        func(ctx context.Context, r Request) (Response, error)                   // the helper
+	OpenConsole func(ctx context.Context, c servers.Console) (io.ReadWriteCloser, error) // also the helper, nil = none
+	Log         *slog.Logger
 
 	Tick     time.Duration // how often to look, default 30 s
 	Fast     time.Duration // while somebody watches, default 5 s
@@ -58,6 +60,10 @@ type Agent struct {
 	counted  time.Time
 	reported time.Time
 	shown    string
+	fresh    bool // the orders come from the router, not from the disk
+	jobShown map[string]string
+	consoles map[string]bool // already opened
+	load     loadHistory
 }
 
 func def(d *time.Duration, v time.Duration) {
@@ -90,7 +96,7 @@ func (a *Agent) restoreOrders() {
 		o.Hold = max(o.Hold-int64(time.Since(s.At).Seconds()), 0)
 	}
 	// Ask for the orders again, and do not obey a button from before
-	o.Revision, o.Off, o.Watch = "", nil, false
+	o.Revision, o.Off, o.Watch, o.Jobs, o.Consoles = "", nil, false, nil, nil
 	a.keep.Order(o, time.Now())
 	a.keep.heard = s.At
 }
@@ -127,6 +133,7 @@ func (a *Agent) Run(ctx context.Context) error {
 		if a.client, err = a.Peer.Client(priv, pin); err != nil {
 			return err
 		}
+		a.fresh, a.jobShown, a.consoles = false, map[string]string{}, map[string]bool{}
 		a.restoreOrders()
 		if err := a.paired(ctx); errors.Is(err, errRevoked) {
 			a.Log.Warn("removed by the router, the connection ends")
@@ -220,6 +227,11 @@ func (a *Agent) paired(ctx context.Context) error {
 			if n.orders != nil {
 				now := time.Now()
 				a.keep.Order(*n.orders, now)
+				a.fresh = true
+				a.syncConsoles(ctx, n.orders.Consoles)
+				if a.load.order(n.orders.History) {
+					a.reported = time.Time{}
+				}
 				a.saveOrders(*n.orders, now)
 			} else {
 				a.keep.Heard(time.Now())
@@ -227,9 +239,9 @@ func (a *Agent) paired(ctx context.Context) error {
 			}
 		case <-next.C:
 		}
-		a.step(ctx)
+		again := a.step(ctx)
 		wait := a.Tick
-		if a.keep.orders != nil && a.keep.orders.Watch {
+		if again || a.keep.orders != nil && a.keep.orders.Watch {
 			wait = a.Fast
 		}
 		next.Reset(wait)
@@ -273,12 +285,14 @@ func (a *Agent) reasons(ctx context.Context, now time.Time) ([]servers.Reason, L
 // fail shows an error on the page for a while.
 func (a *Agent) fail(s string) { a.lastErr, a.errAt = s, time.Now() }
 
-func (a *Agent) step(ctx context.Context) {
+// step does one round. It returns true if the next one should come soon.
+func (a *Agent) step(ctx context.Context) bool {
 	now := time.Now()
 	if now.Sub(a.errAt) > 15*time.Minute {
 		a.lastErr = ""
 	}
 	rs, look := a.reasons(ctx, now)
+	again := a.syncJobs(ctx, look.Jobs, look.Jobs != nil)
 	a.keep.Allowed = look.Allowed
 	r := servers.Report{Boot: a.Boot, Version: a.Version, Reasons: rs, Stay: a.keep.Stay(), Health: health(a.Root), Error: a.lastErr}
 	if r.Reasons == nil {
@@ -287,6 +301,8 @@ func (a *Agent) step(ctx context.Context) {
 	r.OffIn = a.keep.Look(rs, now)
 	r.Health.Volumes = append(r.Health.Volumes, look.Volumes...)
 	r.Health.WOL = look.WOL
+	r.Health.Now = a.load.look(a.Root, r.Health, now)
+	r.Tasks, r.HostKey = &look.Tasks, hostKey(a.Root)
 	a.countUpdates(ctx, now)
 	r.Health.Updates, r.Health.Security, r.Health.Checked = a.updates[0], a.updates[1], a.counted
 
@@ -312,6 +328,7 @@ func (a *Agent) step(ctx context.Context) {
 	}
 	a.writeStatus(r)
 	a.report(ctx, r, now)
+	return again
 }
 
 // off tells the router, which may object, and switches off. If the router does not answer, that is no obstacle: nothing
@@ -349,7 +366,7 @@ func (a *Agent) send(ctx context.Context, r servers.Report) (int, error) {
 
 // report sends only what the router does not know: changes, and otherwise a sign of life.
 func (a *Agent) report(ctx context.Context, r servers.Report, now time.Time) {
-	kinds := []string{r.Stay, r.Error, fmt.Sprint(r.OffIn >= 0)}
+	kinds := []string{r.Stay, r.Error, fmt.Sprint(r.OffIn >= 0), fmt.Sprintf("%+v", r.Tasks), r.HostKey}
 	for _, x := range r.Reasons {
 		kinds = append(kinds, x.Kind+x.Detail)
 	}
@@ -359,6 +376,7 @@ func (a *Agent) report(ctx context.Context, r servers.Report, now time.Time) {
 	if !watch && key == a.shown && now.Sub(a.reported) < a.Every {
 		return
 	}
+	r.Samples = a.load.unsent()
 	if st, err := a.send(ctx, r); err != nil || st != http.StatusNoContent {
 		if a.host != "" && ctx.Err() == nil {
 			a.Log.Info("report not delivered", "status", st, "err", err)
@@ -366,6 +384,9 @@ func (a *Agent) report(ctx context.Context, r servers.Report, now time.Time) {
 		return
 	}
 	a.shown, a.reported = key, now
+	if n := len(r.Samples); n > 0 {
+		a.load.sent = r.Samples[n-1][0]
+	}
 }
 
 func (a *Agent) countUpdates(ctx context.Context, now time.Time) {

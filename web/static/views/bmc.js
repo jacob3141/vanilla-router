@@ -3,6 +3,7 @@
 import { t } from '../i18n.js';
 import { h, clear, icon, toast, badge, confirmDialog, formDialog } from '../ui.js';
 import { get, post } from '../api.js';
+import { taskForm } from './tasks.js';
 
 const STEP = {
   download: 'The boot medium is being downloaded', insert: 'The boot medium is being inserted', start: 'The server is being started',
@@ -72,7 +73,7 @@ export function managementSection(servers) {
           ? [h('button', { class: 'btn', onclick: () => off(b) }, icon('power'), 'Switch off'),
             h('button', { class: 'btn', onclick: () => restart(b) }, icon('refresh'), 'Restart')]
           : h('button', { class: 'btn primary', onclick: () => act('power', { id: b.id, action: 'on' }) }, icon('power'), 'Switch on')),
-        s?.media && h('button', { class: 'btn', disabled: busy, onclick: () => setup(b, s) }, icon('download'), 'Install Ubuntu Server'),
+        s?.media && h('button', { class: 'btn', disabled: busy, onclick: () => setup(b, s) }, icon('download'), 'Provision with vanilla-server'),
         s?.image && !busy && h('button', { class: 'btn', onclick: () => act('eject', { id: b.id }) }, 'Remove boot medium'),
         h('div', { class: 'spacer' }),
         h('button', { class: 'btn sm icon', title: 'Edit', onclick: () => edit(b) }, icon('edit')),
@@ -96,12 +97,24 @@ export function managementSection(servers) {
   }
 
   async function setup(b, s) {
-    if (await confirmDialog({
-      title: 'Install Ubuntu Server?', confirm: s.on ? 'Restart and start' : 'Switch on and start', danger: s.on,
+    const own = servers().find((x) => x.id === b.server);
+    const form = taskForm(own ? { shutdown: own.shutdown, backup: !!own.backup, backup_path: own.backup_path, ...own.jobs, jobs: !!own.jobs, console: own.console } : { shutdown: 'woken' });
+    return formDialog({
+      title: 'Provision with vanilla-server', submit: s.on ? 'Restart and start' : 'Switch on and start',
+      wide: true,
       text: s.on
         ? 'The server is switched on. It is restarted at once, running work is lost. Then it starts from the boot medium. Which disk is erased is asked on its screen, before that nothing is deleted.'
         : 'The server starts from the boot medium. Which disk is erased is asked on its screen, before that nothing is deleted.',
-    })) act('setup', { id: b.id });
+      fields: [
+        own && { type: 'element', element: note('warn', `${own.name}: ${t('this server is already connected. A new installation is only needed if its system is to be replaced.')}`) },
+        { name: 'name', label: 'Name', value: own?.name || '', hint: 'Empty: the name you give on the server\'s screen.' },
+        { type: 'element', element: form.el },
+      ].filter(Boolean),
+      onSubmit: async (f) => {
+        toast((await post('/api/bmc/setup', { id: b.id, preset: { name: f.name, ...form.value() } })).message);
+        await load(true);
+      },
+    });
   }
 
   // --- Add and edit ---

@@ -202,7 +202,8 @@ browser ──HTTPS :443──▶ vr-webui serve            user vr-webui, only 
 per page under `views/`. The DOM is only created through the helper `h()` in `ui.js`, never through
 `innerHTML`. The CSP forbids inline scripts and `style` attributes, so styles are only set through
 `el.style`. The files are embedded into the binary through `go:embed` ([web/embed.go](../web/embed.go)).
-There is no build step.
+There is no build step. `styles.css` holds the whole design (F-UI-10), its rules for color, spacing and corners are at the top
+of the file. The font (Inter, OFL, D-28) is in `fonts/` with its license.
 
 **Login**: password as PBKDF2-SHA256 with 600,000 rounds ([internal/auth](../internal/auth/password.go)),
 sessions only in memory (30 minutes of inactivity, at most 12 hours), login throttle per IP. The first
@@ -340,7 +341,7 @@ finds the consequences with `grep -rln '"vanilla-router/internal/config"'`.
 | `stick`, `tui` | defaults from the stick, text interface | unit |
 | `i18n` | translation catalog, see [section 14](#14-languages) | unit, placeholder check |
 | `manifest`, `stickwrite`, `windefaults`, `windisk`, `winres` | stick creator | memory device, `debug/pe`, Windows test read-only |
-| `logo` | logo as geometry → SVG, PNG, ICO | files in the repo must match the code |
+| `logo` | logo as geometry → SVG, PNG, ICO, favicon | files in the repo must match the code |
 
 ## 11. Files and services on the router
 
@@ -441,6 +442,7 @@ Honestly: not much yet. The exact status per task is in PLAN.md 7.
 | Wi-Fi access point | unit tests, golden files, the real `hostapd` reads the generated files, apt pinning, page against the test instance with a simulated adapter. **Never run with a real radio**, see section 16 |
 | Backup servers | whole way in isolated KVM VMs (2026-12-27): wake, back up, cancel, continue, restore on the same router and on another one with other ports, home network and account numbers; files, owners, attributes and container settings compared. The wake packet was real, the network card that reacts to it was simulated. Since then also two real servers were backed up. Restoring from them is **untested** |
 | Servers (`vanilla-server`) | in isolated KVM VMs (2026-12-27): setup command, pairing, every reason to stay on, waking, switching off by itself and by button, update, removal, router failure, a backup longer than the grace period. The network card that reacts to the wake packet was simulated. ZFS and RAID only with recorded output. **Not yet on a real server** |
+| Tasks and jobs for servers | in isolated KVM VMs (2026-12-30): both tasks and containers chosen while pairing, setup in the running system and in a chroot as on the boot medium, a backup beside a running job, limits for memory and time, exit codes, cancelling, two jobs at once, a schedule, `vrctl job`, a hard restart during a job, waking for a job and switching off afterwards. The changed assistant of the boot medium was not run on a screen again. **Not yet on a real server** |
 | Boot medium for servers | in KVM VMs (2026-12-27): installation from the internet up to the paired server, with BIOS from a USB stick and with UEFI and Secure Boot from a CD. **Not yet on real hardware** |
 | Remote management | simulated controllers modelled on iLO 4 and the Redfish standard, IPMI against an independent simulator. **Not yet with a real iLO or iDRAC** |
 
@@ -539,8 +541,9 @@ page, vrctl server ─▶ helper (servers.*)                  vr-server run     
                         │ config.json "servers"             │  reasons to stay on, grace period, health
                         │ srv.*                             │      Unix socket, SO_PEERCRED
                       vr-apd :7443 ◀══ TLS, pinned keys ════╡      ▼
-                                       GET  orders (waits)   vr-server helper  root: look, hold, poweroff
+                                       GET  orders (waits)   vr-server helper  root: look, hold, poweroff, job.*, console
                                        POST report
+                                       GET  console (becomes a stream)
 ```
 
 - **Pairing:** the setup command from the page installs the package from the router's own package source, then `vr-server pair` shows a
@@ -560,12 +563,50 @@ page, vrctl server ─▶ helper (servers.*)                  vr-server run     
   to it. In every other case it does what section 17 says.
 - **A script** keeps the server on with `systemd-inhibit --what=shutdown --mode=block <command>`.
 
+### Tasks and jobs
+
+A server's **tasks** are not a list of their own: it is a backup server if `backup.servers` has an entry with its MAC address, and it takes
+jobs if `servers[].jobs` exists. Its **mode** is `servers[].shutdown` (`woken` = on demand, `always` = off whenever idle, `never` = always on).
+
+`vr-server setup` fetches `GET /v1/server/setup`, shows it and prepares the computer: the user and key for the backups, the folder for the jobs,
+Docker if wanted. It runs after pairing (the person at the server has just compared the code) or by hand, never from the service. What the
+server agreed to is in `tasks.json`. The report repeats it, so the page can show what is still missing, and brings the SSH host key, which the router
+pins for the backups.
+
+**Jobs:** the helper keeps the queue ([internal/jobs](../internal/jobs/jobs.go), `/var/lib/vanilla-router/jobs/`), plans saved jobs (`config.json`,
+`jobs`) and wakes the server. The orders contain the runs a server should start or cancel, the server answers each with
+`POST /v1/server/job` (state, exit code, output up to 128 KiB). A run belongs to one start of the server: after a restart it counts as failed.
+
+| | Program | Container |
+|---|---|---|
+| Runs as | `vr-job-<id>.service`, user `vr-jobs` | `docker run` in such a unit, user `vr-jobs` inside |
+| Sees | the job folder and the system read-only, no other data, no devices | the image and the job folder as `/work` |
+| Limits | `CPUQuota`, `MemoryMax`, `TimeoutStartSec` | `--cpus`, `--memory`, `TimeoutStartSec` |
+| Never | root, more rights through `sudo` or setuid | `--privileged`, capabilities, host network, devices |
+
+The helper on the server builds the command itself from the job's few fields and checks them again, so the router cannot add options.
+
 | On the server | Content |
 |---|---|
+| `/etc/vanilla-server/tasks.json` | what the owner agreed to: folder of the backups, folder of the jobs, containers, console |
 | `/etc/vanilla-server/config.json` | `allow_poweroff`: whether vanilla-server may switch this computer off at all. Unreadable means no |
 | `/var/lib/vanilla-server/` | own key, router's key, last orders (user `vr-server`, 0700) |
 | `/run/vr-server/status.json` | what `vr-server status` shows |
 | `/run/vr-server-helper/` | socket of the helper, "stay on until" from the command line |
+
+### Console and load
+
+**Console** (D-27): the page opens a session in the router's helper ([terminal.go](../internal/helper/terminal.go), the same code as the terminals of
+containers) and reads and writes it in small requests. The orders name the session, the server connects to `GET /v1/server/console`, and after
+`101 Switching Protocols` that connection is a plain stream in both directions ([console.go](../internal/srvagent/console.go)). Its helper checks
+`tasks.json` and starts `login` with `systemd-run` in a unit `vr-console-…` on a new pseudo terminal, because the helper itself has too few rights for
+somebody who signs in. When one side ends, the unit is stopped, and with the terminal the session goes. Limits: four per server, eight on the router, three minutes without a
+browser. If the browser is too slow, the stream waits instead of losing something.
+
+**Load** ([load.go](../internal/srvagent/load.go)): the server compares the kernel's counters. Only real network cards and disks count (`/sys/…/device`),
+otherwise a bridge or a RAID would count the same bytes twice. `health.now` is the current value, `samples` in the report brings the minutes the
+router does not have yet. `history` in the orders names the router's memory: if it changes, the server sends the whole day again. The page gets
+the last hour per minute and everything older as averages over five minutes.
 
 ### Boot medium for servers
 
@@ -573,7 +614,7 @@ page, vrctl server ─▶ helper (servers.*)                  vr-server run     
 drivers for network and disks with their firmware, and [cmd/vr-provision](../cmd/vr-provision/main.go). Everything runs from memory
 (`image/server/rootfs/init` → busybox `init` → `coldplug.sh` loads drivers → `vr-provision`). The installation itself is
 [internal/provision](../internal/provision/provision.go): the base system is downloaded and its signature checked before the disk is touched, then
-`apt` completes it in a chroot. `vr-server pair` runs in the same chroot, so the server is connected before its first start.
+`apt` completes it in a chroot. `vr-server pair` runs in the same chroot, so the server is connected before its first start. The tasks chosen on the router are prepared there as well.
 
 ### Remote management
 
@@ -582,6 +623,6 @@ paths, and never leaves its address, so a manipulated answer cannot send the pas
 needed for the power state, with cipher suite 17 or 3. The helper ([internal/helper/bmc.go](../internal/helper/bmc.go)) holds the
 passwords (`secrets/bmc-<id>`) and tests a login before saving it.
 
-"Install Ubuntu Server": the helper downloads the ISO named in `/usr/share/vanilla-router/server-medium.json` (written by `build-deb.sh`, so
+"Provision with vanilla-server": the helper downloads the ISO named in `/usr/share/vanilla-router/server-medium.json` (written by `build-deb.sh`, so
 the package signature covers the checksum) to `/var/cache/vanilla-router/`, `vr-webui` serves it on port 80 as `/vanilla-server.iso`, the
 controller inserts it, boots from it once and is started or restarted.

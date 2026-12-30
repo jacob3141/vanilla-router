@@ -74,6 +74,8 @@ func main() {
 		err = cmdAP(args)
 	case "backup":
 		err = cmdBackup(args)
+	case "job":
+		err = cmdJob(args)
 	case "server":
 		err = cmdServer(args)
 	case "-h", "--help", "help":
@@ -97,7 +99,7 @@ func main() {
 }
 
 func usage() {
-	fmt.Fprint(os.Stderr, `vrctl validate | render | apply | confirm | rollback | status | default | secret | firewall-load | setup | snapshot | health | complete | ap | backup | server
+	fmt.Fprint(os.Stderr, `vrctl validate | render | apply | confirm | rollback | status | default | secret | firewall-load | setup | snapshot | health | complete | ap | backup | server | job
 Help for a command: vrctl <command> -h
 `)
 	os.Exit(2)

@@ -2,6 +2,7 @@
 // A terminal in a dialog. The project has no third-party code, so this is a small emulator: what shells and
 // everyday full-screen programs need from a VT100, with colors. The router's output only ever becomes text.
 import { h, toast } from '../ui.js';
+import { t } from '../i18n.js';
 import { post } from '../api.js';
 
 const ROWS = 28;
@@ -169,14 +170,31 @@ export function keyToBytes(e) {
 const fromB64 = (s) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
 const toB64 = (s) => { let b = ''; new TextEncoder().encode(s).forEach((x) => { b += String.fromCharCode(x); }); return btoa(b); };
 
-export async function openTerminal(name, mode, shell) {
+export function openTerminal(name, mode, shell) {
+  return terminal({
+    path: '/api/containers/term', params: { name, mode, shell: shell || '' }, resize: true, title: `${mode === 'attach' ? 'Attach' : 'Console'}: ${name}`,
+    hint: mode === 'attach' ? 'Attached. Closing does not stop the container.' : 'Ctrl+C and friends go to the container.',
+  });
+}
+
+// The login prompt of a server. It passes through the router, which keeps nothing of it.
+export function openServerConsole(s) {
+  return terminal({
+    path: '/api/servers/console', params: { server: s.id, rows: ROWS, cols: COLS }, title: `Console: ${s.name}`,
+    hint: 'Sign in with a user of this server. Closing ends what runs in this window.', wait: 'Connecting to the server …',
+  });
+}
+
+async function terminal({ path, params, resize, title, hint, wait }) {
   let id;
-  try { id = (await post('/api/containers/term/open', { name, mode, shell: shell || '' })).data.id; } catch (e) { toast(e.message, 'crit'); return; }
+  try { id = (await post(`${path}/open`, params)).data.id; } catch (e) { toast(e.message, 'crit'); return; }
   const screen = new Screen();
-  const view = h('pre', { class: 'term', tabindex: '0' });
-  const status = h('span', { class: 'muted small spacer' }, mode === 'attach' ? 'Attached. Closing does not stop the container.' : 'Ctrl+C and friends go to the container.');
+  const view = h('pre', { class: 'term' });
+  // Text arrives through an invisible text field: that way accents, dead keys and the keyboard of a phone work too
+  const input = h('textarea', { class: 'term-input', rows: 1, autocomplete: 'off', autocapitalize: 'off', autocorrect: 'off', spellcheck: 'false', 'aria-label': title });
+  const status = h('span', { class: 'muted small spacer' }, wait || hint);
   const dlg = h('dialog', { class: 'wide term-dialog' },
-    h('div', { class: 'dialog-body' }, h('h2', null, `${mode === 'attach' ? 'Attach' : 'Console'}: ${name}`), view),
+    h('div', { class: 'dialog-body' }, h('h2', null, title), h('div', { class: 'term-box' }, input, view)),
     h('div', { class: 'dialog-foot' }, status, h('button', { class: 'btn', onclick: () => dlg.close() }, 'Close')));
 
   let open = true;
@@ -186,7 +204,7 @@ export async function openTerminal(name, mode, shell) {
   function render() {
     drawn = false;
     const atBottom = view.scrollTop + view.clientHeight >= view.scrollHeight - 4;
-    const line = (l, cursorAt) => h('div', { class: 't-line' }, screen.runs(l, cursorAt).map(([t, c]) => h('span', { class: c || null }, t)));
+    const line = (l, cursorAt) => h('div', { class: 't-line' }, screen.runs(l, cursorAt).map(([t, c]) => h('span', { class: c || null }, document.createTextNode(t)))); // a node, because text would be translated
     view.replaceChildren(...screen.history.slice(-300).map((l) => line(l, -1)), ...screen.lines.map((l, i) => line(l, screen.cursor && i === screen.y ? screen.x : -1)));
     if (atBottom) view.scrollTop = view.scrollHeight;
   }
@@ -198,35 +216,43 @@ export async function openTerminal(name, mode, shell) {
     while (queue && open) {
       const data = queue;
       queue = '';
-      try { await post('/api/containers/term/write', { id, data: toB64(data) }); } catch { open = false; }
+      try { await post(`${path}/write`, { id, data: toB64(data) }); } catch { open = false; }
     }
     sending = false;
   }
   const send = (s) => { queue += s; flush(); };
 
-  view.addEventListener('keydown', (e) => {
+  const typed = () => { if (input.value) send(input.value.replace(/\n/g, '\r')); input.value = ''; };
+  input.addEventListener('input', (e) => { if (!e.isComposing) typed(); });
+  input.addEventListener('compositionend', typed);
+  input.addEventListener('beforeinput', (e) => { // a phone's keyboard does not name its keys
+    if (e.inputType === 'deleteContentBackward' && !e.isComposing) { e.preventDefault(); send('\x7f'); }
+  });
+  input.addEventListener('keydown', (e) => {
+    if (e.isComposing || (e.key.length === 1 && (e.getModifierState('AltGraph') || !(e.ctrlKey || e.altKey || e.metaKey)))) return;
     if (e.ctrlKey && e.shiftKey && (e.key === 'C' || e.key === 'V')) return; // left to the browser
     const s = keyToBytes(e);
     if (s) { e.preventDefault(); send(s); }
   });
-  view.addEventListener('paste', (e) => { e.preventDefault(); send(e.clipboardData.getData('text')); });
+  input.addEventListener('paste', (e) => { e.preventDefault(); send(e.clipboardData.getData('text')); });
 
   dlg.addEventListener('close', () => {
     open = false;
     dlg.remove();
-    post('/api/containers/term/close', { id }).catch(() => {});
+    post(`${path}/close`, { id }).catch(() => {});
   });
   document.body.appendChild(dlg);
   dlg.showModal();
   render();
-  view.focus();
-  post('/api/containers/term/resize', { id, rows: ROWS, cols: COLS }).catch(() => {});
+  input.focus();
+  view.addEventListener('mouseup', () => { if (getSelection().isCollapsed) input.focus(); });
+  if (resize) post(`${path}/resize`, { id, rows: ROWS, cols: COLS }).catch(() => {});
 
   const decoder = new TextDecoder();
   while (open) {
     let r;
-    try { r = (await post('/api/containers/term/read', { id })).data; } catch (e) { status.textContent = e.message; break; }
-    if (r.data) { screen.feed(decoder.decode(fromB64(r.data), { stream: true })); schedule(); }
-    if (!r.alive) { status.textContent = 'The terminal has ended.'; break; }
+    try { r = (await post(`${path}/read`, { id })).data; } catch (e) { status.textContent = e.message; break; }
+    if (r.data) { status.textContent = t(hint); screen.feed(decoder.decode(fromB64(r.data), { stream: true })); schedule(); }
+    if (!r.alive) { status.textContent = t('The terminal has ended.'); break; }
   }
 }

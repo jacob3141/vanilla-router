@@ -5,11 +5,13 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"io/fs"
 	"log/slog"
 	"net"
@@ -42,6 +44,7 @@ const (
 const usage = `vr-server status                 what keeps this server on, and when it switches off
 vr-server hold <time>|off        stay on, for example: vr-server hold 3h
 vr-server pair [-router <addr>]  connect with the vanilla-router of this network
+vr-server setup [-yes]           prepare this server for the tasks chosen on the router
 vr-server unpair                 end the connection
 vr-server version
 
@@ -65,6 +68,8 @@ func main() {
 		err = cmdHelper(ctx)
 	case "pair":
 		err = cmdPair(ctx, args)
+	case "setup":
+		err = cmdSetup(ctx, args)
 	case "unpair":
 		err = cmdUnpair(ctx)
 	case "status":
@@ -109,6 +114,9 @@ func cmdRun(ctx context.Context, args []string) error {
 		Call: func(ctx context.Context, r srvagent.Request) (srvagent.Response, error) {
 			return srvagent.CallHelper(ctx, srvagent.HelperSocket, r)
 		},
+		OpenConsole: func(ctx context.Context, c servers.Console) (io.ReadWriteCloser, error) {
+			return srvagent.OpenConsole(ctx, srvagent.HelperSocket, c)
+		},
 	}
 	if *router != "" {
 		a.Peer.Routers = func() []string { return []string{*router} }
@@ -124,11 +132,16 @@ func dryRun(ctx context.Context, a *srvagent.Agent, dir string) error {
 	a.Peer.Dir, a.Status, a.Boot = dir, "", "test-"+strconv.FormatInt(time.Now().Unix(), 10)
 	a.Peer.Show = func(s string) { fmt.Fprintln(os.Stderr, s) }
 	a.Cmd = srvagent.Dry{}
+	pretend := dryJobs{}
+	a.OpenConsole = dryConsole
 	a.Call = func(_ context.Context, r srvagent.Request) (srvagent.Response, error) {
+		if strings.HasPrefix(r.Action, "job.") {
+			return pretend.handle(r), nil
+		}
 		if r.Action != "look" {
 			return srvagent.Response{}, errors.New("this is only a test")
 		}
-		return srvagent.Response{Look: &srvagent.Look{Allowed: true, WOL: "on", Reasons: []servers.Reason{{Kind: servers.ReasonFiles, Detail: "2"}},
+		return srvagent.Response{Look: &srvagent.Look{Allowed: true, Tasks: servers.Tasks{Jobs: "/srv/jobs", Docker: true, Console: true}, Jobs: pretend.states(), WOL: "on", Reasons: []servers.Reason{{Kind: servers.ReasonFiles, Detail: "2"}},
 			Volumes: []servers.Volume{{Name: "tank", Type: "zfs", State: "ONLINE", Total: 24 << 40, Free: 23 << 40}}}}, nil
 	}
 	if a.Peer.RouterKey() == nil {
@@ -216,12 +229,69 @@ func cmdPair(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	// The person at this server has just confirmed the code, and saw on the router what the server is for
+	if err := setup(ctx, p, true); err != nil {
+		fmt.Println("Connected, but not completely set up:", err)
+		fmt.Println("Please repeat it with: sudo vr-server setup")
+	}
 	if err := systemctl("restart", service); err != nil {
 		return err
 	}
 	// Another computer could have posed as the router. Then the real one does not know this server
 	fmt.Println("If this server does not appear on the router's page \"Servers\" now, end the connection with: vr-server unpair")
 	return nil
+}
+
+// setup prepares this server for its tasks. It only runs when somebody at the server starts it (F-SRV-06).
+func setup(ctx context.Context, p *link.Peer, yes bool) error {
+	s, err := srvagent.FetchSetup(ctx, p)
+	if err != nil {
+		return err
+	}
+	if s == nil {
+		return nil // an older router has no tasks
+	}
+	if err := srvagent.CheckSetup(*s); err != nil {
+		return err
+	}
+	list := srvagent.DescribeSetup(*s)
+	if len(list) == 0 {
+		if !yes {
+			fmt.Println("No tasks are chosen for this server on the router.")
+		}
+	} else {
+		fmt.Println("This server is set up for:")
+		for _, l := range list {
+			fmt.Println("  -", l)
+		}
+		if !yes {
+			fmt.Print("Go ahead? [y/N] ")
+			a, _ := bufio.NewReader(os.Stdin).ReadString('\n')
+			if a = strings.ToLower(strings.TrimSpace(a)); a != "y" && a != "yes" && a != "j" && a != "ja" {
+				return errors.New("nothing was changed")
+			}
+		}
+	}
+	if err := srvagent.ApplySetup(ctx, *s, os.Stdout); err != nil {
+		return err
+	}
+	if len(list) > 0 {
+		fmt.Println("The server is ready for its tasks.")
+	}
+	return nil
+}
+
+func cmdSetup(ctx context.Context, args []string) error {
+	fl := flag.NewFlagSet("setup", flag.ExitOnError)
+	yes := fl.Bool("yes", false, "do not ask")
+	fl.Parse(args)
+	if err := needRoot(); err != nil {
+		return err
+	}
+	if err := setup(ctx, &link.Peer{Dir: srvagent.StateDir, Routers: routers}, *yes); err != nil {
+		return err
+	}
+	return systemctl("restart", service)
 }
 
 func cmdUnpair(ctx context.Context) error {
@@ -282,7 +352,7 @@ func cmdHold(ctx context.Context, args []string) error {
 var reasonText = map[string]string{
 	servers.ReasonLock: "a program holds a lock", servers.ReasonLogin: "somebody is signed in", servers.ReasonFiles: "open files on the share",
 	servers.ReasonUpdates: "packages are being installed", servers.ReasonDisks: "the disks are being checked or rebuilt", servers.ReasonHold: "stay on until",
-	servers.ReasonRouter: "the router is working with this server", servers.ReasonUnknown: "could not be checked",
+	servers.ReasonRouter: "the router is working with this server", servers.ReasonJob: "a job of the router is running", servers.ReasonUnknown: "could not be checked",
 }
 
 func cmdStatus() error {

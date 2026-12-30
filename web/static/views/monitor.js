@@ -21,7 +21,7 @@ export default {
         h('div', { class: 'card-head' }, h('span', { class: 'icon-badge' }, icon('alert')), h('h2', null, 'Outages')),
         h('p', { class: 'muted small' }, 'An outage is when neither 8.8.8.8 nor 1.1.1.1 answers. Measured every 30 seconds from the router.'),
         h('div', { class: 'table-wrap' }, h('table', null,
-          h('thead', null, h('tr', null, ['Start', 'End', 'Duration'].map((t) => h('th', null, t)))), outages))));
+          h('thead', null, h('tr', null, ['Began', 'End', 'Duration'].map((t) => h('th', null, t)))), outages))));
 
     async function load() {
       let d;

@@ -31,6 +31,7 @@ type ServerRequest struct {
 	Hostname    string    `json:"hostname"`
 	Model       string    `json:"model"`
 	OS          string    `json:"os"`
+	Address     string    `json:"address"` // where it was when it asked
 	RouterNonce string    `json:"router_nonce"`
 	Nonce       string    `json:"nonce"`
 	Commitment  string    `json:"commitment"`
@@ -46,6 +47,9 @@ type ServerPairing struct {
 	Model     string    `json:"model"`
 	OS        string    `json:"os"`
 	Received  time.Time `json:"received"`
+	Address   string    `json:"address"`
+	Backup    string    `json:"backup,omitempty"`   // folder, if it already is a backup server
+	Replaces  string    `json:"replaces,omitempty"` // ID of a connected server with the same MAC address: it was installed anew
 	publicKey string
 }
 
@@ -84,7 +88,16 @@ func (s *Server) serverRequests(c *config.Config, router ed25519.PublicKey) []Se
 			s.cfg.Log.Warn("pairing request refused", "id", id, "err", err)
 			continue
 		}
-		out = append(out, ServerPairing{ID: r.ID, Code: code, MAC: r.MAC, Hostname: r.Hostname, Model: r.Model, OS: r.OS, Received: r.Received, publicKey: r.PublicKey})
+		folder, replaces := "", ""
+		if m, err := config.NormalizeMAC(r.MAC); err == nil {
+			if b := c.BackupServerByMAC(m); b != nil {
+				folder = b.Path
+			}
+			if o := c.ServerByMAC(m); o != nil {
+				replaces = o.ID
+			}
+		}
+		out = append(out, ServerPairing{Backup: folder, Replaces: replaces, ID: r.ID, Code: code, MAC: r.MAC, Hostname: r.Hostname, Model: r.Model, OS: r.OS, Received: r.Received, Address: r.Address, publicKey: r.PublicKey})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Received.Before(out[j].Received) })
 	return out
@@ -94,7 +107,16 @@ func (s *Server) serverRequests(c *config.Config, router ed25519.PublicKey) []Se
 func (s *Server) ordersFor(c *config.Config, x config.Server, now time.Time) servers.Orders {
 	st := s.serverStore().Load(x.ID)
 	o := servers.Orders{Shutdown: x.Shutdown, Grace: x.Grace, Woken: st.Woken, Need: s.backupNeeds(c, x)}
+	if x.Jobs != nil {
+		if d, err := s.jobs.Load(); err == nil {
+			o.Jobs = d.Orders(x.ID, x.Jobs.Parallel)
+			o.Need = o.Need || len(d.Active(x.ID)) > 0
+		}
+	}
+	consoles, open := s.terms.waiting(x.ID)
+	o.Consoles, o.Need = consoles, o.Need || open
 	s.live.mu.Lock()
+	o.History = s.live.history
 	o.Watch = now.Sub(s.live.watch) < watchFor
 	if off, ok := s.live.off[x.ID]; ok {
 		if now.Sub(off.at) < offValid {
@@ -134,6 +156,10 @@ func cleanReport(r servers.Report) servers.Report {
 	r.Reasons = slices.Clone(r.Reasons)
 	for i := range r.Reasons {
 		r.Reasons[i].Kind, r.Reasons[i].Detail = clip(r.Reasons[i].Kind, 32), clip(r.Reasons[i].Detail, 200)
+	}
+	r.HostKey = clip(r.HostKey, 200)
+	if r.Tasks != nil {
+		r.Tasks = &servers.Tasks{Backup: clip(r.Tasks.Backup, 200), Jobs: clip(r.Tasks.Jobs, 200), Docker: r.Tasks.Docker, Console: r.Tasks.Console}
 	}
 	h := &r.Health
 	h.Hostname, h.OS, h.WOL = clip(h.Hostname, 64), clip(h.OS, 64), clip(h.WOL, 8)
@@ -185,7 +211,7 @@ func (s *Server) registerServerLink() {
 		}
 		// The same server asking again replaces its own request
 		r := ServerRequest{ID: serverRequestID(p.PublicKey), PublicKey: p.PublicKey, MAC: clip(p.MAC, 17), Hostname: clip(p.Hostname, 64), Model: clip(p.Model, 64),
-			OS: clip(p.OS, 64), RouterNonce: p.RouterNonce, Nonce: p.Nonce, Commitment: p.Commitment, Received: time.Now()}
+			OS: clip(p.OS, 64), Address: clip(p.Address, 64), RouterNonce: p.RouterNonce, Nonce: p.Nonce, Commitment: p.Commitment, Received: time.Now()}
 		pub := priv.Public().(ed25519.PublicKey)
 		if _, err := r.code(pub); err != nil {
 			return nil, Userf("Invalid pairing request: %v", err)
@@ -265,8 +291,10 @@ func (s *Server) registerServerLink() {
 			return nil, Userf("unknown server")
 		}
 		rep, now, stay := cleanReport(p.Report), time.Now(), false
+		s.live.addLoad(x.ID, rep.Samples, now)
+		rep.Samples = nil
 		err = s.serverStore().Update(x.ID, func(st *servers.State) error {
-			stay = rep.Going && (st.Hold.After(now) || s.backupNeeds(c, *x))
+			stay = rep.Going && (st.Hold.After(now) || s.backupNeeds(c, *x) || s.jobsNeed(*x) || s.consoleOpen(x.ID))
 			rep.Going = rep.Going && !stay
 			st.Accept(rep, now)
 			return nil
@@ -276,6 +304,7 @@ func (s *Server) registerServerLink() {
 			delete(s.live.off, x.ID)
 			s.live.mu.Unlock()
 		}
+		s.takeHostKey(c, *x, rep)
 		return apd.ServerReportReply{Stay: stay}, err
 	})
 }

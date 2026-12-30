@@ -88,6 +88,7 @@ func New(cfg Config) *Server {
 	s.registerBackup()
 	s.registerServers()
 	s.registerBMC()
+	s.registerJobs()
 	s.registerWiFi()
 	s.registerWireless()
 	return s

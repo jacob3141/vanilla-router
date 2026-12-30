@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { t } from '../i18n.js';
-import { h, clear, icon } from '../ui.js';
+import { h, clear } from '../ui.js';
 import { get, post } from '../api.js';
 
 function authPage(app, title, lead, form) {
@@ -9,7 +9,7 @@ function authPage(app, title, lead, form) {
   clear(app).append(h('div', { class: 'auth-page' },
     h('div', { class: 'card auth-card' },
       h('div', { class: 'brand' },
-        h('div', { class: 'brand-logo' }, icon('router')),
+        h('img', { class: 'brand-logo', src: 'logo.svg', alt: '' }),
         h('div', null, name, h('div', { class: 'brand-sub' }, 'Administration'))),
       h('h1', null, title),
       h('p', { class: 'lead' }, lead),
@@ -17,7 +17,7 @@ function authPage(app, title, lead, form) {
   // Router name and note about the license and source (F-UI-07, AGPL §13), also without login
   get('/api/state').then((s) => {
     if (s.name) name.textContent = s.name;
-    clear(foot).append('vanilla-router ', s.version || '', ' · free software (AGPL-3.0) · ',
+    clear(foot).append('vanilla-router ', s.version || '', t(' · free software (AGPL-3.0) · '),
       h('a', { href: s.source || '#', target: '_blank', rel: 'noopener noreferrer' }, 'Source code'));
   }).catch(() => {});
 }
@@ -58,7 +58,7 @@ export function renderSetup(app, done) {
 export function renderLogin(app, done) {
   const err = h('div', { class: 'form-error hidden' });
   const pw = h('input', { class: 'input', type: 'password', autocomplete: 'current-password', required: true });
-  const btn = h('button', { class: 'btn primary', type: 'submit' }, icon('lock'), 'Sign in');
+  const btn = h('button', { class: 'btn primary', type: 'submit' }, 'Sign in');
   const form = h('form', null, err, field('Password', pw), h('div', { class: 'row end' }, btn));
   form.addEventListener('submit', async (e) => {
     e.preventDefault();

@@ -12,6 +12,7 @@ import (
 // Servers with vanilla-server (PLAN.md 3.13). The helper validates everything.
 func (s *Server) registerServers() {
 	s.route("GET /api/servers", s.get("servers.get"))
+	s.route("GET /api/servers/load", s.get("servers.load.get"))
 	s.route("GET /api/servers/script", s.get("servers.script"))
 	for path, a := range map[string][2]string{
 		"pair":   {"servers.pair", "The server is connected."},
@@ -21,8 +22,29 @@ func (s *Server) registerServers() {
 		"wake":   {"servers.wake", "The server is being switched on. That can take several minutes."},
 		"off":    {"servers.off", "The server is asked to switch off."},
 		"hold":   {"servers.hold", "Saved."},
+
+		"console/open":  {"servers.console.open", ""},
+		"console/read":  {"servers.console.read", ""},
+		"console/write": {"servers.console.write", ""},
+		"console/close": {"servers.console.close", ""},
 	} {
 		s.route("POST /api/servers/"+path, s.forward(a[0], a[1]))
+	}
+}
+
+// Jobs for the servers (PLAN.md 3.13.3).
+func (s *Server) registerJobs() {
+	s.route("GET /api/jobs", s.get("jobs.get"))
+	for path, a := range map[string][2]string{
+		"run":    {"jobs.run", "The job is in the queue."},
+		"save":   {"jobs.save", "Saved."},
+		"delete": {"jobs.delete", "Job deleted."},
+		"start":  {"jobs.start", "The job is in the queue."},
+		"cancel": {"jobs.cancel", "The job is being cancelled."},
+		"remove": {"jobs.remove", "Removed."},
+		"log":    {"jobs.log.get", ""},
+	} {
+		s.route("POST /api/jobs/"+path, s.forward(a[0], a[1]))
 	}
 }
 

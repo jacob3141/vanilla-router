@@ -14,6 +14,7 @@ func Files() []File {
 		{"docs/logo/logo.svg", SVG},
 		{"docs/logo/logo-512.png", func() []byte { return PNG(512) }},
 		{"docs/logo/logo.ico", ICO},
-		{"web/static/favicon.svg", SVG},
+		{"web/static/logo.svg", SVG},
+		{"web/static/favicon.svg", SmallSVG},
 	}
 }

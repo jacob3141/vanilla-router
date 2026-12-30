@@ -2,7 +2,7 @@
 import { t } from '../i18n.js';
 import { h, clear, icon, fmt, badge, stateKind, STATE_LABEL } from '../ui.js';
 import { get } from '../api.js';
-import { chartElement, drawLines, clockFmt } from '../charts.js';
+import { chartElement, drawBars, drawLines, clockFmt } from '../charts.js';
 
 const SERVICE_LABEL = {
   'vr-dnsmasq': 'DNS and DHCP', 'systemd-networkd': 'Network', 'vr-firewall': 'Firewall',
@@ -38,7 +38,8 @@ export default {
     const txLabel = h('span', { class: 'muted' }, 'Sent');
     const totals = h('div', { class: 'stat-sub' });
     const chart = chartElement(190);
-    const resChart = chartElement(150);
+    const cpuChart = chartElement(120);
+    const memChart = chartElement(120);
     const ifSeg = seg([['wan0', 'WAN'], ['lan0', 'LAN']], iface, (v) => { iface = v; draw(); });
     const rangeSeg = seg(RANGES, range, async (v) => { range = v; if (v !== 'live') await loadHistory(); draw(); });
 
@@ -67,9 +68,9 @@ export default {
         h('section', { class: 'card' }, h('div', { class: 'card-head' }, badgeIcon('globe'), h('h2', null, 'Internet (WAN)')), wanBody),
         h('section', { class: 'card' }, h('div', { class: 'card-head' }, badgeIcon('home'), h('h2', null, 'Home network (LAN)')), lanBody),
         h('section', { class: 'card span-2' },
-          h('div', { class: 'card-head' }, badgeIcon('cpu'), h('h2', null, 'Load (24 h)'),
-            h('div', { class: 'legend compact' }, legend('var(--accent)', h('span', { class: 'muted' }, 'CPU')), legend('var(--tx)', h('span', { class: 'muted' }, 'RAM')))),
-          resChart),
+          h('div', { class: 'card-head' }, badgeIcon('cpu'), h('h2', null, 'Load (24 h)')),
+          h('div', { class: 'graph' }, h('div', { class: 'graph-head' }, 'CPU'), cpuChart),
+          h('div', { class: 'graph' }, h('div', { class: 'graph-head' }, 'Memory'), memChart)),
         h('section', { class: 'card' }, h('div', { class: 'card-head' }, badgeIcon('services'), h('h2', null, 'Services')), services),
         h('section', { class: 'card' }, h('div', { class: 'card-head' }, badgeIcon('system'), h('h2', null, 'System')), sysBody)));
 
@@ -82,7 +83,7 @@ export default {
         const used = l.mem.total - l.mem.available;
         const pct = (100 * used) / l.mem.total;
         memVal.textContent = fmt.pct(pct);
-        memSub.textContent = t(`${fmt.bytes(used)} of ${fmt.bytes(l.mem.total)}`);
+        memSub.textContent = `${fmt.bytes(used)} ${t('of')} ${fmt.bytes(l.mem.total)}`;
         setMeter(memBar, pct);
       }
       const at = Date.parse(l.time) / 1000;
@@ -135,10 +136,9 @@ export default {
       let pts = [];
       try { pts = (await get('/api/history?minutes=1440')).points; } catch { /* leer */ }
       const now = Date.now() / 1000;
-      drawLines(resChart, [
-        { points: pts.map((p) => [p.t + 30, p.cpu]), cls: 'cpu-line' },
-        { points: pts.map((p) => [p.t + 30, p.mem]), cls: 'tx-line' },
-      ], { t0: now - 86400, t1: now, yMax: 100, yFmt: (v) => `${v} %`, tFmt: clockFmt, gapSec: 180 });
+      const opts = { t0: now - 86400, t1: now, yMax: 100, yFmt: fmt.pct, tFmt: clockFmt };
+      drawBars(cpuChart, pts.map((p) => [p.t + 30, p.cpu]), opts);
+      drawBars(memChart, pts.map((p) => [p.t + 30, p.mem]), opts);
     }
 
     async function loadHints() {

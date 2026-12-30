@@ -3,11 +3,15 @@
 import { t } from '../i18n.js';
 import { h, clear, icon, toast, badge, fmt, confirmDialog, formDialog, every } from '../ui.js';
 import { get, post } from '../api.js';
+import { loadPanels, meter } from './serverload.js';
+import { openServerConsole } from './terminal.js';
 import { managementSection } from './bmc.js';
+import { jobSection } from './jobs.js';
+import { taskForm, modeLabel } from './tasks.js';
 
 const REASON = {
   lock: 'A program is working', login: 'Somebody is signed in', files: 'Open files on the share', updates: 'Updates are being installed',
-  disks: 'The disks are being checked', hold: 'Stay on until', router: 'The router is working with this server', unknown: 'Could not be checked',
+  job: 'A job is running', disks: 'The disks are being checked', hold: 'Stay on until', router: 'The router is working with this server', unknown: 'Could not be checked',
 };
 const STAY = {
   manual: 'It stays on because the router did not switch it on.',
@@ -15,11 +19,6 @@ const STAY = {
   forbidden: 'It stays on because switching off is forbidden on the server itself.',
   'no-orders': 'It is still waiting for its settings.',
 };
-const SHUTDOWN = [
-  { value: 'woken', label: 'Only if the router switched it on' },
-  { value: 'always', label: 'Always when nothing needs it' },
-  { value: 'never', label: 'Never by itself' },
-];
 
 export default {
   title: 'Servers',
@@ -28,7 +27,9 @@ export default {
     const body = h('div');
     let data = null;
     const management = managementSection(() => data?.servers || []);
-    root.append(body, management.el);
+    const jobs = jobSection();
+    const panels = loadPanels();
+    root.append(body, jobs.el, management.el);
     let shown = '';
     let loading = false;
 
@@ -64,7 +65,7 @@ export default {
         return;
       }
       body.append(
-        h('div', { class: 'row end mt' }, h('button', { class: 'btn primary', onclick: setup }, icon('plus'), 'Connect a server')),
+        h('div', { class: 'row end' }, h('button', { class: 'btn primary', onclick: setup }, icon('plus'), 'Connect a server')),
         h('div', { class: 'grid cols-2 mt' }, data.servers.map(card)));
     }
 
@@ -81,7 +82,31 @@ export default {
           h('p', { class: 'small' }, 'Is this the same code as on the screen of the server?'),
           h('div', { class: 'row end' },
             h('button', { class: 'btn', onclick: () => act('reject', { id: p.id }) }, 'No, reject'),
-            h('button', { class: 'btn primary', onclick: () => act('pair', { id: p.id, code: p.code }) }, icon('check'), 'Yes, connect it'))))));
+            h('button', { class: 'btn primary', onclick: () => connect(p) }, icon('check'), 'Yes, connect it'))))));
+    }
+
+    // The code is right. Now: what is this server for? A choice made while starting the boot medium is filled in.
+    async function connect(p) {
+      const pre = data.preset;
+      let free = [];
+      try { free = (await get('/api/bmc')).list.filter((b) => !b.server); } catch { /* then without */ }
+      const old = data.servers.find((s) => s.id === p.replaces);
+      const v = pre ? { shutdown: pre.shutdown, ...pre.tasks } : old ? { shutdown: old.shutdown, ...old.jobs, jobs: !!old.jobs, console: old.console } : {};
+      const form = taskForm({ ...v, ...(p.backup && { backup_path: p.backup }) }, { holdsBackups: !!p.backup });
+      return formDialog({
+        title: 'What is this server for?', submit: 'Connect', wide: true,
+        text: old ? `${t('This computer is already connected, it was probably installed anew. It takes the place of')} ${old.name}.` : 'Everything can be changed later.',
+        fields: [
+          { name: 'name', label: 'Name', value: pre?.name || old?.name || (p.hostname || 'Server').split('.')[0], required: true },
+          { type: 'element', element: form.el },
+          !old?.bmc && free.length > 0 && { name: 'bmc', label: 'Its remote management', type: 'select', value: free.some((b) => b.id === pre?.bmc) ? pre.bmc : '', options: [
+            { value: '', label: 'None' }, ...free.map((b) => ({ value: b.id, label: b.name }))] },
+        ].filter(Boolean),
+        onSubmit: async (f) => {
+          toast((await post('/api/servers/pair', { id: p.id, code: p.code, name: f.name, bmc: f.bmc || '', ...form.value() })).message);
+          await load(true);
+        },
+      });
     }
 
     async function setup() {
@@ -99,7 +124,7 @@ export default {
             try { await navigator.clipboard.writeText(command); } catch { area.select(); document.execCommand('copy'); }
             toast('Copied.');
           } }, 'Copy command')),
-          h('p', { class: 'mt' }, '2. The server shows a code at the end. The same code then appears on this page, and you confirm it here.')),
+          h('p', { class: 'mt' }, '2. The server shows a code at the end. The same code then appears on this page. You confirm it here and choose what the server is for.')),
         h('div', { class: 'dialog-foot' }, h('button', { class: 'btn', onclick: () => dlg.close() }, 'Close')));
       dlg.addEventListener('close', () => dlg.remove());
       document.body.append(dlg);
@@ -119,20 +144,23 @@ export default {
         r?.error && s.online && banner('crit', r.error),
         s.online && r && hh.wol === 'off' && !s.bmc && banner('warn', 'Wake-on-LAN is off on this server. The router could not switch it on again.'),
         s.online && !s.mac && !s.bmc && banner('warn', 'The router does not know the MAC address of this server and cannot switch it on. Please enter it under "Edit".'),
+        s.setup && banner('warn', h('div', null, t('This server still has to be set up for its tasks. Please run on it:'), ' ', h('code', { class: 'mono' }, 'sudo vr-server setup'))),
         s.online && r && why(s, r),
         !s.online && s.seen && h('p', { class: 'muted' }, `Last seen: ${fmt.date(s.seen)}`),
+        hh && panels.of(s),
         hh && details(s, r, hh),
         h('div', { class: 'row mt' },
           s.online
             ? [h('button', { class: 'btn', onclick: () => off(s) }, icon('power'), 'Switch off'),
               s.hold
                 ? h('button', { class: 'btn', onclick: () => act('hold', { id: s.id, minutes: 0 }) }, icon('clock'), 'No longer keep on')
-                : h('button', { class: 'btn', onclick: () => hold(s) }, icon('clock'), 'Keep on …')]
+                : h('button', { class: 'btn', onclick: () => hold(s) }, icon('clock'), 'Keep on …'),
+              s.console && h('button', { class: 'btn', disabled: !r?.tasks?.console, title: r?.tasks?.console ? null : 'The console has to be allowed on the server first: sudo vr-server setup', onclick: () => openServerConsole(s) }, icon('terminal'), 'Console')]
             : h('button', { class: 'btn primary', disabled: s.waking || (!s.mac && !s.bmc), onclick: () => act('wake', { id: s.id }) }, icon('power'), 'Switch on'),
           h('div', { class: 'spacer' }),
           iconBtn('edit', 'Edit', () => edit(s)),
           iconBtn('trash', 'Remove', async () => {
-            if (await confirmDialog({ title: 'Remove this server?', text: 'The router and the server forget each other. The server keeps running and no longer switches itself off. Nothing on it is deleted.', confirm: 'Remove', danger: true })) act('remove', { id: s.id });
+            if (await confirmDialog({ title: 'Remove this server?', text: 'The router and the server forget each other. The server keeps running and no longer switches itself off. Saved jobs for it are deleted, nothing on the server is.', confirm: 'Remove', danger: true })) act('remove', { id: s.id });
           })));
     }
 
@@ -155,8 +183,8 @@ export default {
     function details(s, r, x) {
       const vols = (x.volumes || []).filter((v) => v.total > 0 || v.state);
       return h('dl', { class: 'kv mt' },
-        s.online && kv('Load', `${fmt.num(x.load)} / ${x.cpus} CPUs`),
-        s.online && x.mem_total > 0 && kv('Memory', `${fmt.bytes(x.mem_total - x.mem_free)} / ${fmt.bytes(x.mem_total)}`),
+        kv('Tasks', h('div', { class: 'row' }, s.backup && h('a', { href: '#/backup' }, badge('Backup', 'ok')), s.jobs && badge('Processing', 'ok'), s.jobs?.docker && badge('Containers'), s.console && badge('Console'), !s.backup && !s.jobs && !s.console && '–')),
+        kv('Mode', modeLabel(s.shutdown)),
         vols.map((v) => kv(h('span', { class: 'mono' }, v.name), h('div', null,
           h('div', { class: 'row' }, v.total > 0 && `${fmt.bytes(v.free)} ${t('free of')} ${fmt.bytes(v.total)}`, v.state && badge(v.state, v.bad ? 'crit' : 'ok')),
           v.total > 0 && meter(1 - v.free / v.total)))),
@@ -165,8 +193,7 @@ export default {
           x.restart && badge('restart needed', 'warn'))),
         s.online && kv('Running for', fmt.duration(x.uptime)),
         kv('System', x.os),
-        kv('vanilla-server', h('span', { class: 'mono' }, r.version)),
-        s.backup && kv('Backup server', h('a', { href: '#/backup' }, s.backup)));
+        kv('vanilla-server', h('span', { class: 'mono' }, r.version)));
     }
 
     async function off(s) {
@@ -195,22 +222,23 @@ export default {
     }
 
     function edit(s) {
+      const form = taskForm({ shutdown: s.shutdown, backup_path: s.backup_path, jobs: !!s.jobs, ...s.jobs, console: s.console }, { holdsBackups: !!s.backup });
       return formDialog({
-        title: 'Edit server',
+        title: 'Edit server', wide: true,
         fields: [
           { name: 'name', label: 'Name', value: s.name, required: true },
           { name: 'mac', label: 'MAC address', value: s.mac, hint: 'For switching it on over the network.' },
-          { name: 'shutdown', label: 'Switch itself off', type: 'select', value: s.shutdown, options: SHUTDOWN, hint: 'Somebody signed in, open files, running programs with a lock, updates and backups always keep it on.' },
-          { name: 'grace', label: 'Wait before that (minutes)', type: 'number', value: s.grace, required: true },
+          { type: 'element', element: form.el },
+          { name: 'grace', label: 'Minutes without work before it switches off', type: 'number', value: s.grace, required: true, hint: 'Somebody signed in, open files, running programs with a lock, jobs, updates and backups always keep it on.' },
         ],
         onSubmit: async (f) => {
-          toast((await post('/api/servers/set', { ...f, id: s.id, grace: +f.grace })).message);
+          toast((await post('/api/servers/set', { ...f, ...form.value(), id: s.id, grace: +f.grace })).message);
           await load(true);
         },
       });
     }
 
-    const refresh = async () => { await load(); await management.load(); };
+    const refresh = async () => { await load(); await panels.load(); await jobs.load(); await management.load(); };
     refresh();
     return every(3000, refresh);
   },
@@ -220,8 +248,3 @@ function banner(kind, text) { return h('div', { class: `banner ${kind}` }, icon(
 function head(ic, title) { return h('div', { class: 'card-head' }, h('span', { class: 'icon-badge' }, icon(ic)), h('h2', null, title)); }
 function kv(k, v) { return [h('dt', null, k), h('dd', null, v)]; }
 function iconBtn(ic, title, onclick) { return h('button', { class: 'btn sm icon', title, onclick }, icon(ic)); }
-function meter(share) {
-  const bar = h('span');
-  bar.style.width = `${Math.round(share * 100)}%`;
-  return h('div', { class: `meter ${share > 0.95 ? 'crit' : share > 0.85 ? 'warn' : ''}` }, bar);
-}

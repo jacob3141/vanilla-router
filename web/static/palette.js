@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 import { h, clear, icon } from './ui.js';
 import { get } from './api.js';
+import { t } from './i18n.js';
 
 // Quick search (Ctrl+K or /): pages, devices and actions, usable by keyboard.
 export function setupPalette(pages) {
@@ -33,7 +34,7 @@ export function setupPalette(pages) {
     function draw() {
       const q = input.value.trim().toLowerCase();
       const words = q.split(/\s+/).filter(Boolean);
-      shown = items.filter((it) => words.every((w) => it.text.toLowerCase().includes(w))).slice(0, 12);
+      shown = items.filter((it) => words.every((w) => `${it.text} ${t(it.label)} ${t(it.sub)}`.toLowerCase().includes(w))).slice(0, 12);
       sel = Math.min(sel, Math.max(0, shown.length - 1));
       clear(list);
       if (!shown.length) list.append(h('div', { class: 'empty' }, 'Nothing found.'));

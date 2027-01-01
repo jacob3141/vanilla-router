@@ -2,6 +2,22 @@
 
 Pre-releases: **not ready for production use**. See [the status](docs/architecture.md#15-status-what-has-been-tested-for-real).
 
+## 0.0.21 (2027-01-01)
+
+### Added
+
+- Installing a server over the network (PXE): the router hands the boot medium to the one server you chose, nobody else gets an answer. With a remote management the router also starts the server, and the license for a virtual drive is no longer needed. Without one, you switch the server on and choose the network in its boot menu.
+- After a start over the network everything happens on the page Servers: choosing the disk, progress, errors and the password. The server connects with the router by itself.
+- The system disk of a new server can be mirrored on a second one (RAID 1), and the system can be limited to a part of the disk.
+
+### Changed
+
+- "Install anew" and "Provision with vanilla-server" start over the network. The virtual drive can still be chosen where the remote management has one.
+
+### Fixed
+
+- On a freshly installed router, SSH and the file share were switched off again if you had switched them on before the router had finished downloading the rest of the system.
+
 ## 0.0.20 (2026-12-30)
 
 ### Changed

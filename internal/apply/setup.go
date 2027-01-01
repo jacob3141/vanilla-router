@@ -7,6 +7,8 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+
+	"vanilla-router/internal/gen"
 )
 
 // Setup adjusts a freshly installed Ubuntu Server once (D-12, PLAN.md 3.2). No packages are
@@ -99,7 +101,18 @@ func (a *Applier) Setup(dryRun bool, offline string) ([]string, error) {
 	step("turn on network services: systemd-networkd, vr-firewall, vr-dnsmasq, health check", hard("enable",
 		"systemd-networkd.service", "vr-firewall.service", "vr-firewall-reload.timer", "vr-dnsmasq.service",
 		"vr-health.service", "vr-webui-helper.service", "vr-webui.service", "vr-apd.service", "vr-home.service", "vr-complete.timer"))
-	step("SSH off by default (F-SEC-04)", soft("disable", "--now", "ssh.socket", "ssh.service"))
-	step("file share off by default", soft("disable", "--now", "smbd.service", "nmbd.service", "samba-ad-dc.service", "vr-smbd.service", "vr-webui-files.service"))
+	step("turn off Ubuntu's own Samba services, vr-smbd replaces them", soft("disable", "--now", "smbd.service", "nmbd.service", "samba-ad-dc.service"))
+	// Complete runs Setup again on a router in use: what the owner has switched on by then stays on. Enabling a
+	// running service does not interrupt it. The configuration is read right here, because Complete takes minutes.
+	if c := a.current(); c != nil && c.Services.SSH.Enabled {
+		step("SSH stays on, as configured", soft("enable", "--now", "ssh.socket"))
+	} else {
+		step("SSH off by default (F-SEC-04)", soft("disable", "--now", "ssh.socket", "ssh.service"))
+	}
+	if gen.FileShareOn(a.current()) {
+		step("file share stays on, as configured", soft("enable", "--now", "vr-smbd.service", "vr-webui-files.service"))
+	} else {
+		step("file share off by default", soft("disable", "--now", "vr-smbd.service", "vr-webui-files.service"))
+	}
 	return steps, errors.Join(errs...)
 }

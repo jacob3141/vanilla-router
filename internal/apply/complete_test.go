@@ -3,12 +3,16 @@
 package apply
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
+
+	"vanilla-router/internal/config"
 )
 
 type completeRunner struct {
@@ -95,5 +99,77 @@ func TestCompleteRunsOnlyOnce(t *testing.T) {
 	}
 	if len(r.calls) != 0 {
 		t.Error("ran again:", r.calls)
+	}
+}
+
+// unitRunner remembers which units systemctl switched on and off, and every unit that was ever switched off.
+type unitRunner struct {
+	completeRunner
+	on, stopped map[string]bool
+}
+
+func (r *unitRunner) Run(env []string, name string, args ...string) ([]byte, error) {
+	if name == "systemctl" && (args[0] == "enable" || args[0] == "disable") {
+		for _, u := range args[1:] {
+			r.on[u] = args[0] == "enable"
+			if args[0] == "disable" {
+				r.stopped[u] = true
+			}
+		}
+	}
+	return r.completeRunner.Run(env, name, args...)
+}
+
+// The owner may use the router before the rest of the packages has arrived: what is switched on by then stays
+// on, without an interruption. Everything else is off.
+func TestCompleteKeepsWhatIsSwitchedOn(t *testing.T) {
+	sshUnits, fileUnits := []string{"ssh.socket"}, []string{"vr-smbd.service", "vr-webui-files.service"}
+	for _, tc := range []struct{ config, ssh, files bool }{
+		{false, false, false}, {true, false, false}, {true, true, false}, {true, false, true}, {true, true, true},
+	} {
+		t.Run(fmt.Sprintf("config=%v ssh=%v files=%v", tc.config, tc.ssh, tc.files), func(t *testing.T) {
+			a, _, _ := completeSetup(t)
+			r := &unitRunner{on: map[string]bool{}, stopped: map[string]bool{}}
+			a.Run = r
+			if tc.config {
+				_, _, c := setup(t)
+				c.Services.SSH = config.SSH{Enabled: tc.ssh, AuthorizedKeys: []string{"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA test"}}
+				c.Services.Files = &config.FileShare{Enabled: tc.files}
+				b, err := json.Marshal(c)
+				if err != nil {
+					t.Fatal(err)
+				}
+				p := a.p(config.Path)
+				os.MkdirAll(filepath.Dir(p), 0o755)
+				if err := os.WriteFile(p, b, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				if a.current() == nil {
+					t.Fatal("the configuration cannot be read")
+				}
+				for _, u := range sshUnits {
+					r.on[u] = tc.ssh
+				}
+				for _, u := range fileUnits {
+					r.on[u] = tc.files
+				}
+			}
+			if err := a.Complete(); err != nil {
+				t.Fatal(err)
+			}
+			check := func(units []string, want bool) {
+				for _, u := range units {
+					if r.on[u] != want || r.stopped[u] == want {
+						t.Errorf("%s: on = %v, was switched off = %v; want on = %v", u, r.on[u], r.stopped[u], want)
+					}
+				}
+			}
+			check(sshUnits, tc.ssh)
+			if r.stopped["ssh.service"] == tc.ssh { // stopping it would end the sessions
+				t.Errorf("ssh.service was switched off = %v with ssh = %v", r.stopped["ssh.service"], tc.ssh)
+			}
+			check(fileUnits, tc.files)
+			check([]string{"smbd.service", "nmbd.service", "samba-ad-dc.service"}, false)
+		})
 	}
 }

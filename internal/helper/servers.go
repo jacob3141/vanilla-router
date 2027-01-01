@@ -295,85 +295,13 @@ func (s *Server) registerServers() {
 	})
 
 	s.handle("servers.pair", func(ctx context.Context, raw json.RawMessage) (any, error) {
-		var p struct {
-			ID       string      `json:"id"`
-			Code     string      `json:"code"`
-			Name     string      `json:"name"`     // the rest is optional
-			Shutdown string      `json:"shutdown"` // the mode
-			Tasks    *TaskChoice `json:"tasks"`
-			BMC      string      `json:"bmc"` // its remote management
-		}
+		var p pairChoice
 		if err := decode(raw, &p); err != nil {
 			return nil, err
 		}
-		if !pairingIDRe.MatchString(p.ID) {
-			return nil, Userf("Invalid parameters.")
-		}
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		c, err := s.loadConfig()
-		if err != nil {
-			return nil, err
-		}
-		priv, err := s.controllerKey()
-		if err != nil {
-			return nil, err
-		}
-		reqs := s.serverRequests(c, priv.Public().(ed25519.PublicKey))
-		i := slices.IndexFunc(reqs, func(r ServerPairing) bool { return r.ID == p.ID })
-		if i < 0 {
-			return nil, Userf("This server is no longer waiting. Please run \"vr-server pair\" on it again.")
-		}
-		r := reqs[i]
-		if r.Code != p.Code {
-			return nil, Userf("The code has changed. Please compare it again.")
-		}
-		if len(c.Servers) >= config.MaxServers && r.Replaces == "" {
-			return nil, Userf("At most %d servers are possible.", config.MaxServers)
-		}
-		x := config.Server{ID: newID(), Name: serverName(c, r.Hostname), PublicKey: r.publicKey, Shutdown: config.ShutdownWoken, Grace: defaultGrace}
-		if m, err := config.NormalizeMAC(r.MAC); err == nil {
-			x.MAC = m
-		}
-		// The same computer after a new installation takes its old place, with its jobs and its remote management
-		old := c.ServerByMAC(x.MAC)
-		if old != nil {
-			key := x.PublicKey
-			x = *old
-			x.PublicKey = key
-		}
-		// Whoever already lets the router switch this backup server off keeps that choice
-		if b := c.BackupServerByMAC(x.MAC); b != nil && old == nil {
-			x.Name, x.Shutdown = b.Name, b.Shutdown
-		}
-		if n := strings.TrimSpace(p.Name); n != "" {
-			x.Name = n
-		}
-		if p.Shutdown != "" {
-			x.Shutdown = p.Shutdown
-		}
-		if err := s.changeServer(ctx, func(nc *config.Config) (string, error) {
-			if o := nc.ServerByID(x.ID); o != nil {
-				*o = x
-			} else {
-				nc.Servers = append(nc.Servers, x)
-			}
-			if p.BMC != "" {
-				b := nc.BMCByID(p.BMC)
-				if b == nil || b.Server != "" {
-					return "", Userf("This remote management does not exist (any more).")
-				}
-				b.Server = x.ID
-			}
-			return x.ID, nil
-		}, p.Tasks, r.Address); err != nil {
-			return nil, err
-		}
-		s.live.mu.Lock()
-		s.live.preset = nil
-		s.live.mu.Unlock()
-		os.Remove(filepath.Join(s.Path(serverPairings), p.ID+".json"))
-		return map[string]string{"id": x.ID, "name": x.Name}, nil
+		return s.pairServer(ctx, p)
 	})
 
 	s.handle("servers.reject", func(ctx context.Context, raw json.RawMessage) (any, error) {
@@ -513,6 +441,86 @@ func (s *Server) registerServers() {
 			return nil
 		})
 	})
+}
+
+// pairChoice is a confirmed request of a server and what the owner wants from it.
+type pairChoice struct {
+	ID       string      `json:"id"`
+	Code     string      `json:"code"`
+	Name     string      `json:"name"`     // the rest is optional
+	Shutdown string      `json:"shutdown"` // the mode
+	Tasks    *TaskChoice `json:"tasks"`
+	BMC      string      `json:"bmc"` // its remote management
+}
+
+// pairServer connects a server whose code was compared. s.mu must be held.
+func (s *Server) pairServer(ctx context.Context, p pairChoice) (any, error) {
+	if !pairingIDRe.MatchString(p.ID) {
+		return nil, Userf("Invalid parameters.")
+	}
+	c, err := s.loadConfig()
+	if err != nil {
+		return nil, err
+	}
+	priv, err := s.controllerKey()
+	if err != nil {
+		return nil, err
+	}
+	reqs := s.serverRequests(c, priv.Public().(ed25519.PublicKey))
+	i := slices.IndexFunc(reqs, func(r ServerPairing) bool { return r.ID == p.ID })
+	if i < 0 {
+		return nil, Userf("This server is no longer waiting. Please run \"vr-server pair\" on it again.")
+	}
+	r := reqs[i]
+	if r.Code != p.Code {
+		return nil, Userf("The code has changed. Please compare it again.")
+	}
+	if len(c.Servers) >= config.MaxServers && r.Replaces == "" {
+		return nil, Userf("At most %d servers are possible.", config.MaxServers)
+	}
+	x := config.Server{ID: newID(), Name: serverName(c, r.Hostname), PublicKey: r.publicKey, Shutdown: config.ShutdownWoken, Grace: defaultGrace}
+	if m, err := config.NormalizeMAC(r.MAC); err == nil {
+		x.MAC = m
+	}
+	// The same computer after a new installation takes its old place, with its jobs and its remote management
+	old := c.ServerByMAC(x.MAC)
+	if old != nil {
+		key := x.PublicKey
+		x = *old
+		x.PublicKey = key
+	}
+	// Whoever already lets the router switch this backup server off keeps that choice
+	if b := c.BackupServerByMAC(x.MAC); b != nil && old == nil {
+		x.Name, x.Shutdown = b.Name, b.Shutdown
+	}
+	if n := strings.TrimSpace(p.Name); n != "" {
+		x.Name = n
+	}
+	if p.Shutdown != "" {
+		x.Shutdown = p.Shutdown
+	}
+	if err := s.changeServer(ctx, func(nc *config.Config) (string, error) {
+		if o := nc.ServerByID(x.ID); o != nil {
+			*o = x
+		} else {
+			nc.Servers = append(nc.Servers, x)
+		}
+		if p.BMC != "" {
+			b := nc.BMCByID(p.BMC)
+			if b == nil || b.Server != "" {
+				return "", Userf("This remote management does not exist (any more).")
+			}
+			b.Server = x.ID
+		}
+		return x.ID, nil
+	}, p.Tasks, r.Address); err != nil {
+		return nil, err
+	}
+	s.live.mu.Lock()
+	s.live.preset = nil
+	s.live.mu.Unlock()
+	os.Remove(filepath.Join(s.Path(serverPairings), p.ID+".json"))
+	return map[string]string{"id": x.ID, "name": x.Name}, nil
 }
 
 // wakeServer sends packets until the server asks for its orders. One packet is not enough: it gets lost if the

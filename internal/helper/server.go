@@ -45,6 +45,7 @@ type Server struct {
 	wifi     wifiHW
 	live     *serverLive
 	bmcs     *bmcLive
+	net      *netLive
 	jobs     *jobs.Store
 	jobKick  chan struct{}
 	terms    *termTable
@@ -57,7 +58,7 @@ func NewServer(cfg Config) *Server {
 	if cfg.SecretsDir == "" {
 		cfg.SecretsDir = "/etc/vanilla-router/secrets"
 	}
-	s := &Server{cfg: cfg, handlers: map[string]Handler{}, wifi: realWiFi{}, live: newServerLive(), bmcs: &bmcLive{jobs: map[string]bmcJob{}},
+	s := &Server{cfg: cfg, handlers: map[string]Handler{}, wifi: realWiFi{}, live: newServerLive(), bmcs: &bmcLive{jobs: map[string]bmcJob{}}, net: &netLive{},
 		jobs: &jobs.Store{Dir: filepath.Join(cfg.Root, jobs.StateDir)}, jobKick: make(chan struct{}, 1), terms: &termTable{sessions: map[string]*termSession{}}}
 	if cfg.DryRun && cfg.FakeWiFi {
 		s.wifi = fakeWiFi{mu: &installFlag{}}
@@ -101,6 +102,7 @@ func (s *Server) Run(ctx context.Context) error {
 
 	go func() { <-ctx.Done(); ln.Close() }()
 	go s.jobLoop(ctx)
+	go s.disarm() // an installation does not survive a restart of this program
 	for {
 		conn, err := ln.Accept()
 		if err != nil {
@@ -208,7 +210,7 @@ func writeResp(c net.Conn, r Response) { json.NewEncoder(c).Encode(r) }
 
 // isReadOnly: read-only actions are not logged individually, so as not to flood the journal.
 func isReadOnly(action string) bool {
-	return ofAPD(action) || strings.HasPrefix(action, "docker.term.") || strings.HasPrefix(action, "servers.console.") && action != "servers.console.open" || strings.HasSuffix(action, ".list") || strings.HasSuffix(action, ".get") ||
+	return ofAPD(action) || action == "netboot.report" || strings.HasPrefix(action, "docker.term.") || strings.HasPrefix(action, "servers.console.") && action != "servers.console.open" || strings.HasSuffix(action, ".list") || strings.HasSuffix(action, ".get") ||
 		strings.HasSuffix(action, ".status") || action == "health" || strings.HasPrefix(action, "tool.")
 }
 
@@ -272,6 +274,7 @@ func (s *Server) registerAll() {
 	s.registerBackup()
 	s.registerServers()
 	s.registerBMC()
+	s.registerNetboot()
 	s.registerServerLink()
 	s.registerJobs()
 	s.registerJobLink()

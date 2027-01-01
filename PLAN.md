@@ -1,7 +1,7 @@
 ---
 document: vanilla-router-plan
 title: "vanilla-router: planning document"
-version: 0.31
+version: 0.32
 status: draft
 license: AGPL-3.0-or-later
 updated: 2026-12-30
@@ -700,19 +700,43 @@ agent. Without the package everything stays as it is.
 
 #### 3.13.5 Boot medium for servers
 
-An empty computer becomes a server without a full Ubuntu image and without network boot (project owner's decision, D-24). The medium is one
+An empty computer becomes a server without a full Ubuntu image (project owner's decision, D-24). The medium is one
 small ISO: a signed Ubuntu kernel, busybox, a few tools from *main* and the assistant `vr-provision`, all running from memory. It
-starts with BIOS and with UEFI including Secure Boot, from a USB stick and as a (virtual) CD.
+starts with BIOS and with UEFI including Secure Boot, **over the network from the router** (the normal way, D-29), from a USB stick and as
+a (virtual) CD.
 
 1. Connection by DHCP on the first port with a cable. A wrong clock is corrected, otherwise no signature would be valid.
 2. Choice of the disk. Every disk shows what is on it, empty ones come first, "cancel" is preselected, and a second question names
-   the disk again. All other disks stay as they are. Nothing is installed without somebody at the screen.
+   the disk again. All other disks stay as they are. Nothing is installed without somebody who confirms it, at the screen or, after a
+   start over the network, on the page Servers. A second disk can mirror the system (RAID 1, both start alone), and the system can be
+   limited to a part of the disk.
 3. Download of Ubuntu's small base system (`ubuntu-base`), checked against Ubuntu's signature **before** the disk is touched. `apt` installs
    the rest inside the new system: `ubuntu-server`, kernel, boot loader, `vanilla-server` from the medium.
 4. Connection with the router by the same code as always (3.13.1). It can also be done later.
 5. Name, address, user `admin` and a random password are shown once.
 
-Not included: software RAID, ZFS or encryption for the system disk, static addresses, Wi-Fi, other distributions.
+Not included: ZFS or encryption for the system disk, static addresses, Wi-Fi, other distributions.
+
+**Over the network** (project owner's decision of 2027-01-01, D-29):
+
+- **The router answers one computer, once.** The owner starts the installation on the page Servers. Only then `vr-dnsmasq` gets additional
+  arguments (`/run/vanilla-router/netboot.env`) that offer the boot files to the network cards of this one server. All other computers
+  that try to start over the network are left alone. It ends as soon as the server has started, after 30 minutes, on "Cancel"
+  and with a restart of the router. The generated `dnsmasq.conf` never changes. If dnsmasq does not run with the arguments, it gets
+  its old ones back at once.
+- **The files** come out of the ISO of the router's own version (checksum in the package, 3.13.6) and go over TFTP: GRUB for BIOS, Ubuntu's signed shim
+  and GRUB for UEFI, the same kernel and the same start environment.
+- **Everything else happens on the page.** The kernel's command line names the router, the SHA-256 of its certificate and a random
+  token. `vr-provision` reports over HTTPS, and only to this certificate: the disks, its progress, errors, the code for the
+  connection and the password. The router compares the code in the owner's place. The password stays in memory until the
+  owner closes the message.
+- **The token alone is not enough.** TFTP gives the files to anybody who asks while a start is allowed. So the router only listens to messages
+  from the network cards of this server, compared with its own table of neighbors.
+- **What is not protected:** TFTP and DHCP have no encryption. Somebody who is already in the home network, forges the address of the
+  network card and answers in the router's place could disturb or take over an installation while it runs. With UEFI and Secure Boot, kernel and boot loader are still
+  signed, with BIOS nothing is. That is the nature of a network start, the USB stick remains for those who do not want it.
+- With remote management the router also chooses the network for the next start and switches the server on. Without it somebody
+  switches it on and chooses the network in its boot menu. No license is needed for this, unlike for the virtual drive.
 
 #### 3.13.6 Remote management (iLO, iDRAC and others)
 
@@ -727,7 +751,7 @@ others, with the exceptions that iLO 4 needs. **IPMI 2.0** covers older devices,
   the package source covers it. Controllers fetch it from the router by plain HTTP, because they do not trust its certificate. It
   contains no secrets.
 - **License:** some manufacturers allow the virtual drive only with a license (HPE: iLO Advanced). The page then says so, and the USB
-  stick remains.
+  stick remains. The normal way, over the network (3.13.5), does not need the virtual drive.
 - If a remote management belongs to a paired server, waking that server uses it in addition to Wake-on-LAN.
 
 **On the page Servers** (owner, 2026-12-30) every server has one card, and its remote management is part of this card. It is added from the card,
@@ -950,6 +974,8 @@ Concept in 3.13, decision D-23. Stage 1 is built, the later stages are not appro
 | F-SRV-13 | SHOULD | Snapshots of the backups that the router cannot delete | 3 | open |
 | F-SRV-14 | MAY | Templates for frequent jobs | 4 | open |
 | F-SRV-15 | MUST | Small boot medium that installs Ubuntu Server and vanilla-server from the internet on an empty computer, BIOS and UEFI with Secure Boot (3.13.5) | 1 | done in VMs, real server open |
+| F-SRV-22 | MUST | Start of the boot medium over the network, only for the server the owner chose and only until it has started, operated from the page Servers (3.13.5) | 2 | done in VMs (2027-01-01), with BIOS and UEFI; real server and remote management open |
+| F-SRV-23 | SHOULD | System disk mirrored on two disks (RAID 1), and limited to a part of them | 2 | done in VMs (2027-01-01), each disk also starts alone; real server open |
 | F-SRV-16 | MUST | Nothing is written before the disk is confirmed, every disk shows its content, only software signed by Ubuntu or from the medium gets installed | 1 | done |
 | F-SRV-17 | MUST | Remote management through Redfish and IPMI: status, on, shut down, off, restart (3.13.6) | 1 | done against simulators, real devices open |
 | F-SRV-18 | SHOULD | Start the boot medium through the virtual drive of the remote management | 1 | done against simulators, real devices open |
@@ -986,11 +1012,12 @@ Concept in 3.13, decision D-23. Stage 1 is built, the later stages are not appro
 | D-21 | **Physical ports have roles** (owner, 2026-11-09): the web interface shows WAN, LAN or not used per port, the names wan0 and lanp* stay internal. Changing a role renames the running ports (`internal/apply/links.go`) with the usual confirmation and rollback, since a restart would lose the rollback timer. A second internet connection (F-NET-11) becomes one more role. |
 | D-22 | **Backups are plain folders, copied with `rsync` over SSH** (2026-12-27), not a restic repository. One folder per version, unchanged files are hard links. A server needs only `rsync` and an SSH server, both in *main*, and every file can be read without vanilla-router. The price: the backups are **not encrypted on the server**, so it has to be as trustworthy as the router. The recovery file, which holds the keys, is encrypted | The owner wants to restore after a failure with few clicks and has two servers of their own. A format of our own or a lost repository password would be one more thing that can fail then |
 | D-23 | **Servers decide themselves when to switch off, with a small optional package `vanilla-server`** (owner approved stage 1 on 2026-12-27, 3.13). Agent without root, helper with three actions (look, hold, switch off). The server connects to the router with the pairing and pinned keys of the access points (`internal/link`). Locks through `systemd-inhibit`, no lock files of our own | Only the server sees what runs on it. A lock file stays behind after a crash, an inhibitor does not. The router cannot override `/etc/vanilla-server/config.json`, so a router that was taken over cannot switch off a server whose owner forbids it. Backup servers without the package keep working as before (F-UPD-08) |
-| D-24 | **The boot medium for servers is a small Linux that downloads Ubuntu Server** (3.13.5). No network boot, no full Ubuntu image. Built from single packages of *main* without mkosi | Project owner's decision on 2026-12-27. About 70 MB instead of 3 GB, always the current packages, and small enough for the virtual drive of a remote management |
+| D-24 | **The boot medium for servers is a small Linux that downloads Ubuntu Server** (3.13.5). No full Ubuntu image. Built from single packages of *main* without mkosi | Project owner's decision on 2026-12-27. About 70 MB instead of 3 GB, always the current packages, and small enough for the virtual drive of a remote management. The original "no network boot" was replaced by D-29 |
 | D-25 | **Own drivers for Redfish and IPMI 2.0** in Go instead of `ipmitool` or vendor tools (3.13.6) | `ipmitool` is in *universe* (NF-09), vendor tools are not free. Only a small part of both standards is needed |
 | D-26 | **Jobs run as programs and, if the owner ticks it, as Docker containers** (owner, 2026-12-30, Q-24). `docker.io` from *universe* is installed by `vr-server setup` only on servers with that task. If universe is not set up there, a source limited to that one package is added | Rendering and similar work comes as images. Podman is in *universe* as well, and Docker is already what the router uses (D-20) |
 | D-27 | **The console of a server is its own login prompt** over the existing connection (3.13.8), not SSH from the router | An SSH key on the router would make it an administrator of every server, against F-SRV-06. `login` needs nothing new on the server and leaves passwords, locks and `sudo` to Ubuntu. Rejected: a shell without a login (whoever has the router's password would be root everywhere), a terminal library from others (dependencies) |
 | D-28 | **The web interface brings its own font**, Inter (SIL Open Font License 1.1), as one file in `web/static/fonts/` with its license next to it (2026-12-30) | The system font differs per device, so spacing and weights never match. A font from a CDN would tell a third party who opens the router and fails without internet. Inter is the only third-party file in the web interface |
+| D-29 | **The router starts the boot medium over the network by default** (3.13.5), only for one chosen server and only for a moment. USB stick and virtual drive stay | Project owner's decision on 2027-01-01, replaces "no network boot" in D-24. A virtual drive needs a license on many servers, a network card that can start exists in practically all of them, and the router already answers DHCP. Rejected: always offering it to everybody, because then any computer with the wrong boot order would end up in an installer |
 
 ---
 
@@ -1122,6 +1149,7 @@ Only stage 1 is approved.
 | T-M7-08 | Queue, execution, log, limits, schedule | 2 | VMs done, real server open |
 | T-M7-11 | Tasks and mode while provisioning, connecting and editing, `vr-server setup` | 2 | VMs done, real server open |
 | T-M7-12 | Console (F-SRV-20) and load (F-SRV-21) | 2 | VMs done, real server open |
+| T-M7-13 | Start over the network (F-SRV-22) and RAID 1 (F-SRV-23): `internal/netboot`, `internal/helper/netboot.go`, page Servers | 2 | done in VMs (2027-01-01); real server open |
 | T-M7-09 | Boot medium for servers: `image/build-server.sh`, `cmd/vr-provision`, `internal/provision`, installation in VMs with BIOS and UEFI | 1 | VMs done, real server open |
 | T-M7-10 | Remote management: `internal/bmc`, page, medium through the router | 1 | simulators done, real iLO open |
 
@@ -1269,3 +1297,4 @@ Research from 2026-11-04. Forums are marked as such and must be confirmed in the
 | 0.29 | 2026-12-30 | Console (3.13.8, D-27, F-SRV-20) and load (3.13.9, F-SRV-21) for servers built, T-M7-12. Non-goals moved to 3.13.10. Tested in isolated VMs |
 | 0.30 | 2026-12-30 | New design of the web interface (F-UI-10) approved by the project owner from a preview, with its own font (D-28). New logo: a scoop of vanilla ice cream in a cone of Wi-Fi arcs, on a rounded tile |
 | 0.31 | 2026-12-30 | Page Servers: one card per server with its remote management in it (3.13.6). Changes to a remote management always use a fresh connection, after the first attempt on a real iLO 4 failed |
+| 0.32 | 2027-01-01 | Start of the boot medium over the network is now the normal way (D-29, F-SRV-22), after an iLO 4 without the license for a virtual drive. System disk as RAID 1 (F-SRV-23), T-M7-13 |

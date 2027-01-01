@@ -48,7 +48,7 @@ install -m755 "$S/$bb" "$I/$bb"
 for a in $("$S/$bb" --list | grep -vx busybox); do ln -sf busybox "$I/usr/bin/$a"; done
 ln -sf ../bin/busybox "$I/usr/sbin/init"
 # The real programs replace busybox where its small version is not enough
-for p in sfdisk wipefs blkid mkfs.vfat mkfs.fat mke2fs mkfs.ext4 tar gpgv kmod; do
+for p in sfdisk wipefs mdadm blkid mkfs.vfat mkfs.fat mke2fs mkfs.ext4 tar gpgv kmod; do
 	src=usr/sbin/$p; [ -e "$S/$src" ] || src=usr/bin/$p
 	[ -e "$S/$src" ] || { echo "$p is not in the packages" >&2; exit 1; }
 	rm -f "$I/usr/bin/$p"
@@ -80,7 +80,7 @@ cp "$MODS"/modules.{order,builtin,builtin.modinfo} "$D/"
 	-o -path 'kernel/drivers/net/usb/*' -o -path 'kernel/drivers/scsi/*' -o -path 'kernel/drivers/ata/*' -o -path 'kernel/drivers/nvme/*' \
 	-o -path 'kernel/drivers/message/*' -o -path 'kernel/drivers/usb/host/*' -o -path 'kernel/drivers/usb/storage/*' \
 	-o -path 'kernel/drivers/mmc/*' -o -path 'kernel/drivers/virtio/*' -o -path 'kernel/drivers/block/virtio*' -o -name 'virtio_net.ko*' \
-	-o -name 'hid-generic.ko*' -o -name 'usbhid.ko*' -o -name 'vmd.ko*' -o -name 'vfat.ko*' -o -name 'fat.ko*' -o -name 'ext4.ko*' \
+	-o -name 'hid-generic.ko*' -o -name 'usbhid.ko*' -o -name 'vmd.ko*' -o -name 'vfat.ko*' -o -name 'fat.ko*' -o -name 'ext4.ko*' -o -name 'raid1.ko*' \
 	-o -name 'nls_*.ko*' -o -name 'efivarfs.ko*' -o -name 'af_packet.ko*') | grep '\.ko' |
 	grep -v -e '/net/ethernet/mellanox/mlxsw/' -e '/marvell/prestera/' >"$W/modules"
 # plus everything these need
@@ -106,13 +106,26 @@ cp "$S/boot/vmlinuz-$KV" "$M/boot/vmlinuz"
 cp image/server/grub.cfg "$M/boot/grub/grub.cfg"
 echo "vanilla-server $VERSION" >"$M/.disk/info" # the signed GRUB finds the medium by this file
 cp "$S"/usr/lib/grub/i386-pc/*.mod "$S"/usr/lib/grub/i386-pc/*.lst "$M/boot/grub/i386-pc/"
+# The same system over the network: the router takes these files out of the ISO (internal/netboot)
+mkdir -p "$M/netboot"
+cat >"$W/netboot.cfg" <<'CFG'
+set root=(tftp,$pxe_default_server)
+set prefix=($root)/grub
+configfile /grub/grub.cfg
+CFG
+own usr/bin/grub-mkimage -d "$S/usr/lib/grub/i386-pc" -O i386-pc-pxe -p /grub -c "$W/netboot.cfg" -o "$M/netboot/bios.0" \
+	pxe tftp net normal configfile echo linux test minicmd boot gzio zstd vga video video_bochs video_cirrus vbe all_video gfxterm sleep reboot
+SHIM=$S/usr/lib/shim/shimx64.efi.signed.latest
+[ -e "$SHIM" ] || SHIM=$S/usr/lib/shim/shimx64.efi.signed
+cp -L "$SHIM" "$M/netboot/shimx64.efi"
+cp "$S/usr/lib/grub/x86_64-efi-signed/grubnetx64.efi.signed" "$M/netboot/grubx64.efi"
 own usr/bin/grub-mkimage -d "$S/usr/lib/grub/i386-pc" -O i386-pc-eltorito -p /boot/grub -o "$M/boot/grub/eltorito.img" biosdisk iso9660
 EFI=$W/efi.img
 rm -f "$EFI"
 truncate -s 8M "$EFI"
 mkfs.vfat -n VR_EFI "$EFI" >/dev/null
 mmd -i "$EFI" ::/EFI ::/EFI/BOOT
-mcopy -i "$EFI" "$(ls "$S"/usr/lib/shim/shimx64.efi.signed.latest "$S"/usr/lib/shim/shimx64.efi.signed 2>/dev/null | head -1)" ::/EFI/BOOT/BOOTX64.EFI
+mcopy -i "$EFI" "$SHIM" ::/EFI/BOOT/BOOTX64.EFI
 mcopy -i "$EFI" "$S/usr/lib/grub/x86_64-efi-signed/gcdx64.efi.signed" ::/EFI/BOOT/grubx64.efi
 mcopy -i "$EFI" "$S/usr/lib/shim/mmx64.efi" ::/EFI/BOOT/mmx64.efi
 ISO=dist/vanilla-server-$VERSION.iso

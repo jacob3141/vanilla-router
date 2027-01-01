@@ -7,6 +7,7 @@ fdisk
 util-linux
 e2fsprogs
 dosfstools
+mdadm
 tar
 gpgv
 ubuntu-keyring

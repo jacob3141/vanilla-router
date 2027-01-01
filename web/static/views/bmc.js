@@ -13,7 +13,8 @@ const STEP = {
 
 // management keeps the remote managements and draws the part of a server's card that is about its own one.
 // changed is called when the page has to be drawn again.
-export function management(servers, changed) {
+// install starts an installation over the network.
+export function management(servers, changed, install) {
   const states = {}; // last status per ID: asking a controller takes seconds
   const asked = {};
   let list = [];
@@ -65,7 +66,7 @@ export function management(servers, changed) {
         s?.error && h('div', { class: 'small text-crit' }, s.error)),
       s?.image && !busy && h('button', { class: 'btn sm', onclick: () => act('eject', { id: b.id }) }, 'Remove boot medium'),
       isOn(b) && h('button', { class: 'btn sm', onclick: () => restart(b) }, icon('refresh'), 'Restart'),
-      s?.media && b.server && h('button', { class: 'btn sm', disabled: busy, onclick: () => setup(b) }, icon('download'), 'Install anew …'),
+      answers(b) && b.server && h('button', { class: 'btn sm', disabled: busy, onclick: () => setup(b) }, icon('download'), 'Install anew …'),
       h('button', { class: 'btn sm icon', title: 'Edit remote management', onclick: () => edit(b) }, icon('edit')),
       h('button', { class: 'btn sm icon', title: 'Remove remote management', onclick: async () => {
         if (await confirmDialog({ title: 'Remove this remote management?', text: 'The router forgets address and password. Nothing changes on the server.', confirm: 'Remove', danger: true })) act('remove', { id: b.id });
@@ -81,7 +82,7 @@ export function management(servers, changed) {
       notes(b),
       h('p', { class: 'muted' }, 'This server is not connected yet. The router can install Ubuntu Server and vanilla-server on it. If it already has them, connect it and choose this remote management.'),
       answers(b) && h('div', { class: 'row' },
-        s.media && h('button', { class: 'btn primary', disabled: busy, onclick: () => setup(b) }, icon('download'), 'Provision with vanilla-server'),
+        h('button', { class: 'btn primary', disabled: busy, onclick: () => setup(b) }, icon('download'), 'Provision with vanilla-server'),
         s.on ? h('button', { class: 'btn', onclick: () => off(b) }, icon('power'), 'Switch off')
           : h('button', { class: 'btn', onclick: () => act('power', { id: b.id, action: 'on' }) }, icon('power'), 'Switch on')),
       part(b));
@@ -109,15 +110,19 @@ export function management(servers, changed) {
       title: 'Provision with vanilla-server', submit: s.on ? 'Restart and start' : 'Switch on and start',
       wide: true,
       text: s.on
-        ? 'The server is switched on. It is restarted at once, running work is lost. Then it starts from the boot medium. Which disk is erased is asked on its screen, before that nothing is deleted.'
-        : 'The server starts from the boot medium. Which disk is erased is asked on its screen, before that nothing is deleted.',
+        ? 'The server is switched on. It is restarted at once, running work is lost. Which disk is erased is asked afterwards, before that nothing is deleted.'
+        : 'The server is switched on and starts the installation. Which disk is erased is asked afterwards, before that nothing is deleted.',
       fields: [
         own && { type: 'element', element: note('warn', `${own.name}: ${t('this server is already connected. A new installation is only needed if its system is to be replaced.')}`) },
-        { name: 'name', label: 'Name', value: own?.name || '', hint: 'Empty: the name you give on the server\'s screen.' },
+        { name: 'name', label: 'Name', value: own?.name || '', hint: 'Empty: the server gives itself one.' },
+        s.media && { name: 'from', label: 'Start from', type: 'select', value: 'network', options: [
+          { value: 'network', label: 'Network (everything else on this page)' }, { value: 'drive', label: 'Virtual drive of the remote management (everything else on its screen)' }] },
         { type: 'element', element: form.el },
       ].filter(Boolean),
       onSubmit: async (f) => {
-        toast((await post('/api/bmc/setup', { id: b.id, preset: { name: f.name, ...form.value() } })).message);
+        const preset = { name: f.name, ...form.value() };
+        if (f.from !== 'drive') { await install({ bmc: b.id, preset }); return; }
+        toast((await post('/api/bmc/setup', { id: b.id, preset })).message);
         await load(true);
       },
     });

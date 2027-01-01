@@ -303,6 +303,14 @@ func (c *ipmi) Insert(context.Context, string) error { return ErrUnsupported }
 func (c *ipmi) Eject(context.Context) error          { return ErrUnsupported }
 func (c *ipmi) BootMedia(context.Context) error      { return ErrUnsupported }
 
+func (c *ipmi) MACs(context.Context) ([]string, error) { return nil, nil }
+
+// BootNetwork sets the boot flags (parameter 5) for one start, the same bytes as ipmitool sends.
+func (c *ipmi) BootNetwork(ctx context.Context) error {
+	_, err := c.cmd(ctx, 0x00, 0x08, 5, 0x80, 0x04, 0, 0, 0)
+	return err
+}
+
 // probeIPMI asks for the ways to log in, which every controller answers to anybody.
 func probeIPMI(ctx context.Context, address string) error {
 	conn, err := net.Dial("udp", ipmiAddr(address))

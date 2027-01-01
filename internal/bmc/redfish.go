@@ -431,12 +431,18 @@ func (r *redfish) patch(ctx context.Context, path string, change obj) error {
 }
 
 func (r *redfish) BootMedia(ctx context.Context) error {
+	return r.bootOnce(ctx, "Cd", "UsbCd", "VirtualMedia")
+}
+
+func (r *redfish) BootNetwork(ctx context.Context) error { return r.bootOnce(ctx, "Pxe") }
+
+// bootOnce sets where the next start comes from. Names differ between vendors, the first one that is allowed wins.
+func (r *redfish) bootOnce(ctx context.Context, targets ...string) error {
 	s, err := r.sys(ctx)
 	if err != nil {
 		return err
 	}
 	b := child(s, "Boot")
-	target := "Cd"
 	var allowed []string
 	for _, k := range []string{"BootSourceOverrideTarget@Redfish.AllowableValues", "BootSourceOverrideSupported"} {
 		l, _ := b[k].([]any)
@@ -446,14 +452,43 @@ func (r *redfish) BootMedia(ctx context.Context) error {
 			}
 		}
 	}
-	if len(allowed) > 0 && !slices.Contains(allowed, target) {
-		i := slices.IndexFunc(allowed, func(v string) bool { return v == "UsbCd" || v == "VirtualMedia" })
+	target := targets[0]
+	if len(allowed) > 0 {
+		i := slices.IndexFunc(targets, func(t string) bool { return slices.Contains(allowed, t) })
 		if i < 0 {
 			return ErrUnsupported
 		}
-		target = allowed[i]
+		target = targets[i]
 	}
 	return r.patch(ctx, r.system, obj{"Boot": obj{"BootSourceOverrideTarget": target, "BootSourceOverrideEnabled": "Once"}})
+}
+
+func (r *redfish) MACs(ctx context.Context) ([]string, error) {
+	s, err := r.sys(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var out []string
+	add := func(v any) {
+		if m, ok := v.(string); ok && m != "" && len(out) < 32 {
+			out = append(out, strings.TrimSpace(m))
+		}
+	}
+	old, _ := child(s, "HostCorrelation")["HostMACAddress"].([]any) // iLO 4
+	for _, m := range old {
+		add(m)
+	}
+	if p := link(s, "EthernetInterfaces"); p != "" {
+		if l, err := r.get(ctx, p); err == nil {
+			for _, p := range members(l) {
+				if o, err := r.get(ctx, p); err == nil {
+					add(o["PermanentMACAddress"])
+					add(o["MACAddress"])
+				}
+			}
+		}
+	}
+	return out, nil
 }
 
 func probeRedfish(ctx context.Context, address string) (Found, error) {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 
+	"vanilla-router/internal/netboot"
 	"vanilla-router/internal/servers"
 )
 
@@ -63,6 +64,33 @@ func (s *Server) registerBMC() {
 	} {
 		s.route("POST /api/bmc/"+path, s.forward(a[0], a[1]))
 	}
+}
+
+// Installing a server over the network (PLAN.md 3.13.5).
+func (s *Server) registerNetboot() {
+	s.route("GET /api/netboot", s.get("netboot.get"))
+	for path, a := range map[string][2]string{
+		"start":  {"netboot.start", "The installation is being prepared."},
+		"choose": {"netboot.choose", "The installation begins."},
+		"retry":  {"netboot.retry", "The server tries again."},
+		"cancel": {"netboot.cancel", ""},
+	} {
+		s.route("POST /api/netboot/"+path, s.forward(a[0], a[1]))
+	}
+	// From the server that is being installed, without login: the helper checks the token it was started with
+	s.mux.HandleFunc("POST "+netboot.ReportPath, func(w http.ResponseWriter, r *http.Request) {
+		var in netboot.Report
+		if !readJSON(w, r, &in) {
+			return
+		}
+		in.Peer = clientIP(r)
+		var out netboot.Answer
+		if err := s.call(r, "netboot.report", in, &out); err != nil {
+			s.helperError(w, err)
+			return
+		}
+		writeJSON(w, out)
+	})
 }
 
 // serverHints reports broken disks and waiting servers on the overview.

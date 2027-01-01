@@ -48,6 +48,24 @@ func (d Disk) Label() string {
 	return fmt.Sprintf("%s (%s)", s, HumanSize(d.SizeBytes))
 }
 
+// Serial reads the serial number, which is also printed on the disk. Empty if the kernel does not know it.
+func Serial(sysDir, name string) string {
+	dir := filepath.Join(sysDir, "block", name, "device")
+	b, err := os.ReadFile(filepath.Join(dir, "serial")) // NVMe
+	if err != nil {
+		if b, err = os.ReadFile(filepath.Join(dir, "vpd_pg80")); err != nil || len(b) < 4 { // SATA and SAS, after a header
+			return ""
+		}
+		b = b[4:]
+	}
+	return strings.Map(func(r rune) rune {
+		if r <= ' ' || r > '~' {
+			return -1
+		}
+		return r
+	}, string(b))
+}
+
 // HumanSize writes sizes like manufacturers do (decimal GB), so they match the printed label.
 func HumanSize(b int64) string {
 	switch {

@@ -6,6 +6,7 @@ import { get, post } from '../api.js';
 import { loadPanels, meter } from './serverload.js';
 import { openServerConsole } from './terminal.js';
 import { management } from './bmc.js';
+import { installSection } from './install.js';
 import { jobSection } from './jobs.js';
 import { taskForm, modeLabel } from './tasks.js';
 
@@ -27,10 +28,11 @@ export default {
     const body = h('div');
     let data = null;
     const open = new Set(); // cards of switched off servers whose details are open
-    const bmc = management(() => data?.servers || [], () => redraw());
+    const bmc = management(() => data?.servers || [], () => redraw(), (p) => install.start(p));
+    const install = installSection(() => load(true));
     const jobs = jobSection();
     const panels = loadPanels();
-    root.append(body, jobs.el);
+    root.append(install.el, body, jobs.el);
     let shown = '';
     let loading = false;
 
@@ -62,13 +64,14 @@ export default {
 
     function draw() {
       clear(body);
-      if (data.pairing.length) body.append(pairingCard());
+      const pairing = data.pairing.filter((p) => !install.its(p.mac));
+      if (pairing.length) body.append(pairingCard(pairing));
       const empty = bmc.empty();
       if (!data.servers.length) {
         body.append(h('section', { class: 'card' },
           head('services', 'Connect a server'),
           h('p', { class: 'muted' }, 'A server with Ubuntu Server 26.04 gets a small additional program. Then this page shows how it is doing, you can switch it on and off from here, and it switches itself off when nobody and no program needs it any more.'),
-          h('p', { class: 'muted' }, 'Does it have a remote management such as iLO or iDRAC? Then the router can also install Ubuntu Server on it while it is still empty.'),
+          h('p', { class: 'muted' }, 'Does it have a remote management such as iLO or iDRAC? Then the router installs Ubuntu Server on it by itself while it is still empty. Without one, you only have to switch it on and choose the network as its boot device.'),
           buttons(false)));
       } else {
         body.append(buttons(true));
@@ -79,13 +82,14 @@ export default {
     function buttons(end) {
       return h('div', { class: `row ${end ? 'end' : ''}` },
         h('button', { class: 'btn', onclick: () => bmc.add() }, icon('plus'), 'Add an empty server'),
+        h('button', { class: 'btn', onclick: () => install.add() }, icon('download'), 'Install over the network'),
         h('button', { class: 'btn primary', onclick: setup }, icon('plus'), 'Connect a server'));
     }
 
     // --- Connecting ---
-    function pairingCard() {
+    function pairingCard(pairing) {
       return h('section', { class: 'card' }, head('plus', 'A server wants to connect'),
-        h('div', { class: 'grid tight' }, data.pairing.map((p) => h('div', { class: 'pair-request' },
+        h('div', { class: 'grid tight' }, pairing.map((p) => h('div', { class: 'pair-request' },
           h('div', { class: 'row' },
             h('div', { class: 'spacer' },
               h('div', { class: 'cell-main' }, p.hostname || 'Server'),
@@ -261,7 +265,7 @@ export default {
       });
     }
 
-    const refresh = async () => { await load(); await panels.load(); await jobs.load(); await bmc.load(); };
+    const refresh = async () => { await load(); await install.load(); await panels.load(); await jobs.load(); await bmc.load(); };
     refresh();
     return every(3000, refresh);
   },

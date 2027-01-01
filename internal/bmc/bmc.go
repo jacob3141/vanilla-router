@@ -65,6 +65,10 @@ type Controller interface {
 	Eject(ctx context.Context) error
 	// BootMedia makes the next start, and only that one, use the virtual drive.
 	BootMedia(ctx context.Context) error
+	// BootNetwork makes the next start, and only that one, go over the network.
+	BootNetwork(ctx context.Context) error
+	// MACs are the network cards of the server, as far as the controller knows them.
+	MACs(ctx context.Context) ([]string, error)
 	Close()
 }
 

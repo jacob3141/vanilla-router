@@ -329,6 +329,7 @@ finds the consequences with `grep -rln '"vanilla-router/internal/config"'`.
 | `servers` | what router and servers tell each other, and the state per server, see [section 18](#18-servers) | unit |
 | `srvagent` | agent and helper of `vr-server` | unit; pairing, reports and buttons against a real helper and `vr-apd` in a dry run |
 | `bmc` | remote management: Redfish and IPMI 2.0 | unit with simulated controllers, IPMI against OpenIPMI's simulator (`test/bmc/ipmi-sim.sh`) |
+| `netboot` | start over the network: files out of the ISO, arguments for dnsmasq, messages between server and router | unit, whole run in VMs |
 | `provision` | installs Ubuntu Server from the boot medium | unit with a fake system, whole run in VMs |
 | `link` | pairing and connection to the router, for access points and servers | through `apagent` and `srvagent` |
 | `api` | HTTP, middleware, endpoints | `httptest` |
@@ -443,7 +444,7 @@ Honestly: not much yet. The exact status per task is in PLAN.md 7.
 | Backup servers | whole way in isolated KVM VMs (2026-12-27): wake, back up, cancel, continue, restore on the same router and on another one with other ports, home network and account numbers; files, owners, attributes and container settings compared. The wake packet was real, the network card that reacts to it was simulated. Since then also two real servers were backed up. Restoring from them is **untested** |
 | Servers (`vanilla-server`) | in isolated KVM VMs (2026-12-27): setup command, pairing, every reason to stay on, waking, switching off by itself and by button, update, removal, router failure, a backup longer than the grace period. The network card that reacts to the wake packet was simulated. ZFS and RAID only with recorded output. **Not yet on a real server** |
 | Tasks and jobs for servers | in isolated KVM VMs (2026-12-30): both tasks and containers chosen while pairing, setup in the running system and in a chroot as on the boot medium, a backup beside a running job, limits for memory and time, exit codes, cancelling, two jobs at once, a schedule, `vrctl job`, a hard restart during a job, waking for a job and switching off afterwards. The changed assistant of the boot medium was not run on a screen again. **Not yet on a real server** |
-| Boot medium for servers | in KVM VMs (2026-12-27): installation from the internet up to the paired server, with BIOS from a USB stick and with UEFI and Secure Boot from a CD. **Not yet on real hardware** |
+| Boot medium for servers | in KVM VMs (2026-12-27): installation from the internet up to the paired server, with BIOS from a USB stick and with UEFI and Secure Boot from a CD. Over the network (2027-01-01), with BIOS and with UEFI: disks chosen on the page, system mirrored on two disks (RAID 1), paired without typing anything, started again with both disks and with each disk alone (that start takes about three minutes). Another computer got no boot offer, and its reports with the token it had read over TFTP were refused. Cancelling before the choice left the disks untouched. Starting the server through its remote management was only tested against a simulated one. **Not yet on real hardware** |
 | Remote management | simulated controllers modelled on iLO 4 and the Redfish standard, IPMI against an independent simulator. **Not yet with a real iLO or iDRAC** |
 
 ## 16. Wi-Fi access point
@@ -615,6 +616,13 @@ drivers for network and disks with their firmware, and [cmd/vr-provision](../cmd
 (`image/server/rootfs/init` → busybox `init` → `coldplug.sh` loads drivers → `vr-provision`). The installation itself is
 [internal/provision](../internal/provision/provision.go): the base system is downloaded and its signature checked before the disk is touched, then
 `apt` completes it in a chroot. `vr-server pair` runs in the same chroot, so the server is connected before its first start. The tasks chosen on the router are prepared there as well.
+
+**Start over the network** ([internal/netboot](../internal/netboot), [internal/helper/netboot.go](../internal/helper/netboot.go), PLAN.md 3.13.5): the helper unpacks the
+boot files from the ISO into `/var/cache/vanilla-router/netboot/`, writes `grub/grub.cfg` and `/run/vanilla-router/netboot.env` and restarts
+`vr-dnsmasq`. Its unit appends `$VR_NETBOOT` to the command line, so TFTP and the boot answers for the chosen network cards exist only as long
+as that file does. `vr-provision` finds router, certificate and token on the kernel's command line and reports every two seconds to
+`POST /api/netboot/report`, the only endpoint for servers that `vr-webui` has without login. The answers carry the owner's choice
+back. With its first message the router removes file and arguments again, so the next start comes from the disk.
 
 ### Remote management
 

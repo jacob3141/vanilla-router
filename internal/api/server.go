@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 	"vanilla-router/internal/i18n"
+	"vanilla-router/internal/netboot"
 
 	"vanilla-router/internal/auth"
 	"vanilla-router/internal/helper"
@@ -88,6 +89,7 @@ func New(cfg Config) *Server {
 	s.registerBackup()
 	s.registerServers()
 	s.registerBMC()
+	s.registerNetboot()
 	s.registerJobs()
 	s.registerWiFi()
 	s.registerWireless()
@@ -117,7 +119,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.Set("Cross-Origin-Opener-Policy", "same-origin")
 	if strings.HasPrefix(r.URL.Path, "/api/") {
 		h.Set("Cache-Control", "no-store")
-		if r.Method != http.MethodGet && r.Method != http.MethodHead && !strings.HasPrefix(r.URL.Path, "/api/webhook/") && !s.sameOrigin(r) {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead && !strings.HasPrefix(r.URL.Path, "/api/webhook/") && r.URL.Path != netboot.ReportPath && !s.sameOrigin(r) {
 			s.cfg.Log.Warn("csrf: request rejected", "ip", clientIP(r), "origin", r.Header.Get("Origin"), "path", r.URL.Path)
 			writeError(w, http.StatusForbidden, "Request from a foreign site rejected.")
 			return

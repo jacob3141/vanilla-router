@@ -40,6 +40,9 @@ func TestIPMISim(t *testing.T) {
 			t.Fatalf("%s: %+v %v", step.action, st, err)
 		}
 	}
+	if err := c.BootNetwork(ctx); err != nil {
+		t.Error("boot network:", err)
+	}
 	a.Password = "wrong"
 	if _, err := Open(ctx, a); !errors.Is(err, ErrLogin) {
 		t.Error(err)

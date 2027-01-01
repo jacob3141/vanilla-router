@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -23,6 +24,7 @@ import (
 
 	"vanilla-router/internal/disk"
 	"vanilla-router/internal/install"
+	"vanilla-router/internal/netboot"
 	"vanilla-router/internal/provision"
 	"vanilla-router/internal/tui"
 )
@@ -50,9 +52,16 @@ func main() {
 		restore = tui.RawMode(0)
 	}
 	p := tui.New(os.Stdin, os.Stdout, false)
-	err := assistant(p)
+	cmdline, _ := os.ReadFile("/proc/cmdline")
+	rem := newRemote(netboot.FromCmdline(string(cmdline)))
+	err := assistant(p, rem)
 	if err != nil && !errors.Is(err, errAgain) {
 		p.Say("\nSorry, that did not work:\n  %v\n", err)
+		if rem != nil {
+			rem.failed(p, err)
+			restore()
+			return
+		}
 		p.WaitEnter("Press Enter to start over.")
 	}
 	restore()
@@ -77,17 +86,20 @@ func chroot(args []string) error {
 	return syscall.Exec(prog, args[1:], os.Environ())
 }
 
-func assistant(p *tui.Prompt) error {
+func assistant(p *tui.Prompt, rem *remote) error {
 	ctx := context.Background()
 	run := install.ExecRunner{}
 	p.Clear()
 	p.Banner("vanilla-server "+version, "Set up a server")
 	p.Say("This computer is about to become a server for your vanilla-router.")
 	p.Say("Ubuntu Server %s is downloaded from the internet. You only choose the disk.", provision.Release)
+	if rem != nil {
+		p.Say("It was started by your router. Continue there, on the page \"Servers\".")
+	}
 
 	p.Heading("Network")
 	stop := p.StartSpinner("Looking for a connection")
-	port, err := connect(run)
+	port, err := connect(run, rem.cards())
 	if err == nil {
 		err = checkClock(ctx)
 	}
@@ -98,21 +110,33 @@ func assistant(p *tui.Prompt) error {
 	p.Say("Connected through %s.", port.Name)
 
 	p.Heading("Hard disk")
-	target, err := chooseDisk(p, run)
-	if err != nil {
+	mac, hostname := port.HardwareAddr.String(), ""
+	var disks []string
+	root := 0
+	if rem != nil {
+		rem.base = netboot.Report{MAC: mac, Address: port.Addr}
+		c, err := rem.choose(p, run)
+		if err != nil {
+			return err
+		}
+		disks, root, hostname = c.Disks, c.RootGiB, c.Hostname
+	} else if disks, err = chooseDisks(p, run); err != nil {
 		return err
+	}
+	if hostname == "" {
+		hostname = provision.Hostname(mac)
 	}
 
 	p.Heading("Installation")
 	p.Say("About 1.5 GB are downloaded. That takes between five minutes and an hour, depending on your connection.")
-	mac := port.HardwareAddr.String()
 	_, err = os.Stat("/sys/firmware/efi")
-	plan := provision.Plan{Disk: target, UEFI: err == nil, Hostname: provision.Hostname(mac), MAC: mac, Password: provision.Password(), Deb: deb, Target: "/mnt/target"}
+	plan := provision.Plan{Disks: disks, RootGiB: root, UEFI: err == nil, Hostname: hostname, MAC: mac, Password: provision.Password(), Deb: deb, Target: "/mnt/target"}
 	syscall.Sethostname([]byte(plan.Hostname))
 	spin := func() {}
 	in := &provision.Installer{Run: run, Get: provision.Get, Progress: func(n, total int, s string) {
 		spin()
 		p.Say("  [%d/%d] %s …", n, total, s)
+		rem.say(netboot.Report{Step: netboot.StepInstall, N: n, Total: total, Text: s})
 		spin = p.StartSpinner("Please wait")
 	}}
 	start := time.Now()
@@ -124,7 +148,7 @@ func assistant(p *tui.Prompt) error {
 	p.Say("Done after %s.", time.Since(start).Round(time.Second))
 
 	p.Heading("Connect with the router")
-	paired := pair(p)
+	paired := pair(p, rem)
 	if err := in.Close(plan); err != nil {
 		return err
 	}
@@ -138,7 +162,12 @@ func assistant(p *tui.Prompt) error {
 	if !paired {
 		p.Say("The server is not connected with your router yet. Sign in and run: sudo vr-server pair")
 	}
-	p.WaitEnter("\nRemove the boot medium and press Enter to restart.")
+	if rem != nil {
+		rem.done(p, netboot.Report{Step: netboot.StepDone, Hostname: plan.Hostname, User: provision.User, Password: plan.Password})
+		p.Say("\nRestarting …")
+	} else {
+		p.WaitEnter("\nRemove the boot medium and press Enter to restart.")
+	}
 	syscall.Sync()
 	return syscall.Reboot(syscall.LINUX_REBOOT_CMD_RESTART)
 }
@@ -150,10 +179,15 @@ type port struct {
 }
 
 // connect asks for an address on every port with a cable and takes the first that gets one.
-func connect(run install.Runner) (port, error) {
+// only: the cards the router listens to, if it started this computer.
+func connect(run install.Runner, only []string) (port, error) {
 	ifs, err := physical()
 	if err != nil {
 		return port{}, err
+	}
+	known := slices.DeleteFunc(slices.Clone(ifs), func(i net.Interface) bool { return !slices.Contains(only, i.HardwareAddr.String()) })
+	if len(known) > 0 {
+		ifs = known
 	}
 	if len(ifs) == 0 {
 		return port{}, errors.New("no network port found")
@@ -224,14 +258,15 @@ func checkClock(ctx context.Context) error {
 	return nil
 }
 
-func chooseDisk(p *tui.Prompt, run install.Runner) (string, error) {
+// candidates lists the disks for the system with what is on them.
+func candidates(run install.Runner) ([]disk.Disk, map[string]string, error) {
 	all, err := disk.List("/sys", mediumDisk(run))
 	if err != nil {
-		return "", err
+		return nil, nil, err
 	}
 	ds := disk.Candidates(all)
 	if len(ds) == 0 {
-		return "", errors.New("There is no disk with at least 16 GB (the boot medium itself does not count)")
+		return nil, nil, errors.New("There is no disk with at least 16 GB (the boot medium itself does not count)")
 	}
 	// The large disks of a server are usually those with the data: offer empty ones first, then small ones
 	content := map[string]string{}
@@ -244,6 +279,14 @@ func chooseDisk(p *tui.Prompt, run install.Runner) (string, error) {
 		}
 		return ds[a].SizeBytes < ds[b].SizeBytes
 	})
+	return ds, content, nil
+}
+
+func chooseDisks(p *tui.Prompt, run install.Runner) ([]string, error) {
+	ds, content, err := candidates(run)
+	if err != nil {
+		return nil, err
+	}
 	label := func(d disk.Disk) string {
 		c := content[d.Name]
 		if c == "" {
@@ -258,20 +301,38 @@ func chooseDisk(p *tui.Prompt, run install.Runner) (string, error) {
 	}
 	i, err := p.Menu(labels, 0)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	if i == 0 {
-		return "", cancelled(p)
+		return nil, cancelled(p)
 	}
-	d := ds[i-1]
-	p.Say("WARNING: All data on this disk will be erased:\n\n    %s\n", label(d))
+	chosen := []disk.Disk{ds[i-1]}
+	rest := append(append([]disk.Disk{}, ds[:i-1]...), ds[i:]...)
+	if len(rest) > 0 {
+		p.Say("Should a second disk mirror it (RAID 1)? Then the server keeps running when one of them breaks.")
+		labels = []string{"No, only one disk"}
+		for _, d := range rest {
+			labels = append(labels, label(d))
+		}
+		if i, err = p.Menu(labels, 0); err != nil {
+			return nil, err
+		}
+		if i > 0 {
+			chosen = append(chosen, rest[i-1])
+		}
+	}
+	var names, paths []string
+	for _, d := range chosen {
+		names, paths = append(names, "    "+label(d)), append(paths, d.Path)
+	}
+	p.Say("WARNING: All data on this will be erased:\n\n%s\n", strings.Join(names, "\n"))
 	if i, err = p.Menu([]string{"No, cancel", "Yes, erase everything and install"}, 0); err != nil {
-		return "", err
+		return nil, err
 	}
 	if i == 0 {
-		return "", cancelled(p)
+		return nil, cancelled(p)
 	}
-	return d.Path, nil
+	return paths, nil
 }
 
 func cancelled(p *tui.Prompt) error {
@@ -299,7 +360,7 @@ func mediumDisk(run install.Runner) string {
 }
 
 // pair runs `vr-server pair` in the new system and shows its code. Connecting later is always possible.
-func pair(p *tui.Prompt) bool {
+func pair(p *tui.Prompt, rem *remote) bool {
 	cmd := exec.Command("chroot", target, "vr-server", "pair")
 	out, err := cmd.StdoutPipe()
 	if err != nil {
@@ -324,6 +385,10 @@ func pair(p *tui.Prompt) bool {
 		return false
 	}
 	p.Say("%s\n", first)
+	if rem != nil {
+		_, code, _ := strings.Cut(first, "Code: ")
+		rem.say(netboot.Report{Step: netboot.StepPair, Code: strings.TrimSpace(code)})
+	}
 	choice, cancel := p.MenuAsync([]string{"Connect later"}, 0)
 	confirmed, incomplete := false, false
 	for {

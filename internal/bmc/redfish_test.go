@@ -53,7 +53,7 @@ func ilo4() *fake {
 	return &fake{res: map[string]string{
 		"/redfish/v1/":                           root,
 		"/redfish/v1/Systems/":                   `{"Members":[{"@odata.id":"/redfish/v1/Systems/1/"}]}`,
-		"/redfish/v1/Systems/1/":                 `{"Manufacturer":"HP","Model":"ProLiant DL380p Gen8","PowerState":"Off","Status":{"Health":"Warning"},"Links":{"ManagedBy":[{"@odata.id":"/redfish/v1/Managers/1/"}]},"Boot":{"BootSourceOverrideTarget@Redfish.AllowableValues":["None","Cd","Hdd","Usb"]},"Actions":{"#ComputerSystem.Reset":{"ResetType@Redfish.AllowableValues":["On","ForceOff","ForceRestart","Nmi","PushPowerButton"],"target":"/redfish/v1/Systems/1/Actions/ComputerSystem.Reset/"}}}`,
+		"/redfish/v1/Systems/1/":                 `{"Manufacturer":"HP","Model":"ProLiant DL380p Gen8","PowerState":"Off","Status":{"Health":"Warning"},"HostCorrelation":{"HostMACAddress":["02:00:00:00:00:51","02:00:00:00:00:52"]},"Links":{"ManagedBy":[{"@odata.id":"/redfish/v1/Managers/1/"}]},"Boot":{"BootSourceOverrideTarget@Redfish.AllowableValues":["None","Cd","Hdd","Usb"]},"Actions":{"#ComputerSystem.Reset":{"ResetType@Redfish.AllowableValues":["On","ForceOff","ForceRestart","Nmi","PushPowerButton"],"target":"/redfish/v1/Systems/1/Actions/ComputerSystem.Reset/"}}}`,
 		"/redfish/v1/Managers/1/":                `{"VirtualMedia":{"@odata.id":"/redfish/v1/Managers/1/VirtualMedia/"}}`,
 		"/redfish/v1/Managers/1/VirtualMedia/":   `{"Members":[{"@odata.id":"/redfish/v1/Managers/1/VirtualMedia/1/"},{"@odata.id":"/redfish/v1/Managers/1/VirtualMedia/2/"}]}`,
 		"/redfish/v1/Managers/1/VirtualMedia/1/": `{"MediaTypes":["Floppy","USBStick"],"Inserted":false}`,
@@ -64,11 +64,13 @@ func ilo4() *fake {
 // Modelled on the standard as iDRAC 9 has it: the drive hangs on the system, PATCH wants an ETag.
 func idrac() *fake {
 	return &fake{res: map[string]string{
-		"/redfish/v1/":                           `{"RedfishVersion":"1.17.0","Vendor":"Dell","Systems":{"@odata.id":"/redfish/v1/Systems"}}`,
-		"/redfish/v1/Systems":                    `{"Members":[{"@odata.id":"/redfish/v1/Systems/S.1"}]}`,
-		"/redfish/v1/Systems/S.1":                `{"Manufacturer":"Dell Inc.","Model":"PowerEdge R650","PowerState":"On","Status":{"HealthRollup":"OK"},"VirtualMedia":{"@odata.id":"/redfish/v1/Systems/S.1/VirtualMedia"},"Boot":{"BootSourceOverrideTarget@Redfish.AllowableValues":["None","Pxe","Cd"]},"Actions":{"#ComputerSystem.Reset":{"ResetType@Redfish.AllowableValues":["On","ForceOff","ForceRestart","GracefulShutdown","PushPowerButton"],"target":"/reset"}}}`,
-		"/redfish/v1/Systems/S.1/VirtualMedia":   `{"Members":[{"@odata.id":"/redfish/v1/Systems/S.1/VirtualMedia/1"}]}`,
-		"/redfish/v1/Systems/S.1/VirtualMedia/1": `{"MediaTypes":["CD","DVD","USBStick"],"Inserted":true,"Image":"http://192.0.2.9/old.iso","Actions":{"#VirtualMedia.EjectMedia":{"target":"/eject"},"#VirtualMedia.InsertMedia":{"target":"/insert"}}}`,
+		"/redfish/v1/":                                 `{"RedfishVersion":"1.17.0","Vendor":"Dell","Systems":{"@odata.id":"/redfish/v1/Systems"}}`,
+		"/redfish/v1/Systems":                          `{"Members":[{"@odata.id":"/redfish/v1/Systems/S.1"}]}`,
+		"/redfish/v1/Systems/S.1":                      `{"Manufacturer":"Dell Inc.","Model":"PowerEdge R650","PowerState":"On","Status":{"HealthRollup":"OK"},"EthernetInterfaces":{"@odata.id":"/redfish/v1/Systems/S.1/EthernetInterfaces"},"VirtualMedia":{"@odata.id":"/redfish/v1/Systems/S.1/VirtualMedia"},"Boot":{"BootSourceOverrideTarget@Redfish.AllowableValues":["None","Pxe","Cd"]},"Actions":{"#ComputerSystem.Reset":{"ResetType@Redfish.AllowableValues":["On","ForceOff","ForceRestart","GracefulShutdown","PushPowerButton"],"target":"/reset"}}}`,
+		"/redfish/v1/Systems/S.1/VirtualMedia":         `{"Members":[{"@odata.id":"/redfish/v1/Systems/S.1/VirtualMedia/1"}]}`,
+		"/redfish/v1/Systems/S.1/EthernetInterfaces":   `{"Members":[{"@odata.id":"/redfish/v1/Systems/S.1/EthernetInterfaces/1"}]}`,
+		"/redfish/v1/Systems/S.1/EthernetInterfaces/1": `{"PermanentMACAddress":"02:00:00:00:00:61","MACAddress":"02:00:00:00:00:62"}`,
+		"/redfish/v1/Systems/S.1/VirtualMedia/1":       `{"MediaTypes":["CD","DVD","USBStick"],"Inserted":true,"Image":"http://192.0.2.9/old.iso","Actions":{"#VirtualMedia.EjectMedia":{"target":"/eject"},"#VirtualMedia.InsertMedia":{"target":"/insert"}}}`,
 	}}
 }
 
@@ -114,6 +116,11 @@ func TestILO4(t *testing.T) {
 	check(t, f, `POST /insert  {"Image":"http://192.0.2.1/x.iso"}`,
 		`PATCH /redfish/v1/Systems/1/ "7" {"Boot":{"BootSourceOverrideEnabled":"Once","BootSourceOverrideTarget":"Cd"}}`,
 		`POST /redfish/v1/Systems/1/Actions/ComputerSystem.Reset/  {"ResetType":"On"}`)
+	// This one does not offer the network
+	if m, err := c.MACs(ctx); err != nil || len(m) != 2 || m[0] != "02:00:00:00:00:51" || !errors.Is(c.BootNetwork(ctx), ErrUnsupported) {
+		t.Error(m, err)
+	}
+	check(t, f)
 	// Off is off: the power button would switch it on
 	if err := c.Power(ctx, Shutdown); err != nil {
 		t.Fatal(err)
@@ -142,6 +149,14 @@ func TestStandard(t *testing.T) {
 		t.Fatal(err)
 	}
 	check(t, f, "POST /eject  {}", `POST /insert  {"Image":"http://192.0.2.1/x.iso"}`, `POST /reset  {"ResetType":"GracefulShutdown"}`, `POST /reset  {"ResetType":"ForceRestart"}`)
+
+	if m, err := c.MACs(ctx); err != nil || strings.Join(m, " ") != "02:00:00:00:00:61 02:00:00:00:00:62" {
+		t.Error(m, err)
+	}
+	if err := c.BootNetwork(ctx); err != nil {
+		t.Fatal(err)
+	}
+	check(t, f, `PATCH /redfish/v1/Systems/S.1 "7" {"Boot":{"BootSourceOverrideEnabled":"Once","BootSourceOverrideTarget":"Pxe"}}`)
 
 	a.Password = "wrong"
 	w, _ := Open(ctx, a)

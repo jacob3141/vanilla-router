@@ -9,8 +9,11 @@ ConditionPathExists=/etc/vanilla-router/dnsmasq.conf
 
 [Service]
 Type=simple
-ExecStartPre=/usr/sbin/dnsmasq --test --conf-file=/etc/vanilla-router/dnsmasq.conf
-ExecStart=/usr/sbin/dnsmasq --keep-in-foreground --conf-file=/etc/vanilla-router/dnsmasq.conf --user=dnsmasq --group=nogroup --pid-file=
+# Only exists while a server is being installed over the network (PLAN.md 3.13.5). It is in /run, so a restart of the router ends that.
+Environment=VR_NETBOOT=
+EnvironmentFile=-/run/vanilla-router/netboot.env
+ExecStartPre=/usr/sbin/dnsmasq --test --conf-file=/etc/vanilla-router/dnsmasq.conf $VR_NETBOOT
+ExecStart=/usr/sbin/dnsmasq --keep-in-foreground --conf-file=/etc/vanilla-router/dnsmasq.conf --user=dnsmasq --group=nogroup --pid-file= $VR_NETBOOT
 Restart=on-failure
 RestartSec=2
 

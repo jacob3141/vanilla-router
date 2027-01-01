@@ -47,8 +47,9 @@ var Steps = []string{
 
 // Plan is what gets installed.
 type Plan struct {
-	Disk     string // /dev/sda
-	UEFI     bool   // how the medium was started, the installed system starts the same way
+	Disks    []string // /dev/sda, or two that mirror each other (RAID 1)
+	RootGiB  int      // size of the system partition, 0 = the whole disk. The rest stays free
+	UEFI     bool     // how the medium was started, the installed system starts the same way
 	Hostname string
 	MAC      string // network port with the connection, it also gets the wake packet
 	Password string
@@ -63,7 +64,7 @@ type Installer struct {
 	Get      func(ctx context.Context, url string, w io.Writer) error
 	Progress func(n, total int, step string)
 	BaseURL  string
-	Disks    string // folder with stable disk names, /dev/disk/by-id inside the target
+	ByID     string // folder with stable disk names, /dev/disk/by-id inside the target
 }
 
 // Get downloads over HTTPS.
@@ -180,9 +181,16 @@ func (in *Installer) fetchBase(ctx context.Context, dir string) (string, error) 
 
 // SfdiskScript has room for both ways of starting, so that the disk also starts after a change in the firmware setup
 // once the other boot loader is installed.
-func SfdiskScript() string {
+func SfdiskScript(rootGiB int, mirror bool) string {
+	size, kind := "", disk.TypeRootX64
+	if rootGiB > 0 {
+		size = fmt.Sprintf("size=%dGiB, ", rootGiB)
+	}
+	if mirror {
+		kind = typeRAID
+	}
 	return fmt.Sprintf("label: gpt\nsize=1MiB, type=21686148-6449-6E6F-744E-656564454649, name=\"BIOS\"\n"+
-		"size=%dMiB, type=%s, name=\"%s\"\ntype=%s, name=\"root\"\n", disk.ESPSizeMiB, disk.TypeESP, disk.ESPLabel, disk.TypeRootX64)
+		"size=%dMiB, type=%s, name=\"%s\"\n%stype=%s, name=\"root\"\n", disk.ESPSizeMiB, disk.TypeESP, disk.ESPLabel, size, kind)
 }
 
 // Netplan sets up all ports by DHCP. Only the port in use delays the start, and it reacts to the wake packet.
@@ -205,9 +213,12 @@ network:
 }
 
 // Packages of the new system beyond the base system.
-func Packages(uefi bool) []string {
+func Packages(uefi, mirror bool) []string {
 	p := []string{"ubuntu-minimal", "ubuntu-standard", "ubuntu-server", "linux-generic", "linux-firmware", "intel-microcode", "amd64-microcode",
 		"systemd-sysv", "systemd-resolved", "netplan.io", "openssh-server", "unattended-upgrades", "ca-certificates", "sudo"}
+	if mirror {
+		p = append(p, "mdadm")
+	}
 	if uefi {
 		return append(p, "grub-efi-amd64", "grub-efi-amd64-signed", "shim-signed")
 	}
@@ -222,6 +233,10 @@ func (in *Installer) Install(ctx context.Context, p Plan) (err error) {
 	if p.Work == "" {
 		p.Work = "/tmp"
 	}
+	if len(p.Disks) < 1 || len(p.Disks) > 2 {
+		return errors.New("one or two disks are possible")
+	}
+	mirror := len(p.Disks) == 2
 	T := p.Target
 	run := func(stdin []byte, name string, args ...string) error {
 		out, err := in.Run.Run([]string{"LC_ALL=C.UTF-8", "DEBIAN_FRONTEND=noninteractive", "DEBCONF_NONINTERACTIVE_SEEN=true"}, stdin, name, args...)
@@ -255,15 +270,26 @@ func (in *Installer) Install(ctx context.Context, p Plan) (err error) {
 	}
 
 	next() // Disk
-	esp, root := disk.PartPath(p.Disk, 2), disk.PartPath(p.Disk, 3)
-	if err := run(nil, "wipefs", "--all", "--force", p.Disk); err != nil {
-		return err
+	esp, root := disk.PartPath(p.Disks[0], 2), disk.PartPath(p.Disks[0], 3)
+	var roots []string
+	for _, d := range p.Disks {
+		if err := run(nil, "wipefs", "--all", "--force", d); err != nil {
+			return err
+		}
+		if err := run([]byte(SfdiskScript(p.RootGiB, mirror)), "sfdisk", "--wipe", "always", "--wipe-partitions", "always", d); err != nil {
+			return err
+		}
+		if err := run(nil, "mkfs.vfat", "-F", "32", "-n", disk.ESPLabel, disk.PartPath(d, 2)); err != nil {
+			return err
+		}
+		roots = append(roots, disk.PartPath(d, 3))
 	}
-	if err := run([]byte(SfdiskScript()), "sfdisk", "--wipe", "always", "--wipe-partitions", "always", p.Disk); err != nil {
-		return err
-	}
-	if err := run(nil, "mkfs.vfat", "-F", "32", "-n", disk.ESPLabel, esp); err != nil {
-		return err
+	if mirror {
+		root = mirrorDev
+		in.Run.Run(nil, nil, "modprobe", "raid1")
+		if err := run(nil, "mdadm", append([]string{"--create", root, "--run", "--level=1", "--raid-devices=2", "--metadata=1.2", "--homehost=any", "--name=root"}, roots...)...); err != nil {
+			return err
+		}
 	}
 	if err := run(nil, "mkfs.ext4", "-F", "-q", "-L", "root", root); err != nil {
 		return err
@@ -282,6 +308,7 @@ func (in *Installer) Install(ctx context.Context, p Plan) (err error) {
 			in.detach(T)
 			in.Run.Run(nil, nil, "umount", filepath.Join(T, "boot/efi"))
 			in.Run.Run(nil, nil, "umount", T)
+			in.stopMirror(p)
 		}
 	}()
 
@@ -308,6 +335,36 @@ func (in *Installer) Install(ctx context.Context, p Plan) (err error) {
 	}
 	if err := writeFiles(T, p, rootID, espID); err != nil {
 		return err
+	}
+	if mirror { // before the packages, so that the first initramfs already knows the array
+		out, err := in.Run.Run([]string{"LC_ALL=C"}, nil, "mdadm", "--detail", "--scan")
+		if err != nil {
+			return fmt.Errorf("mdadm --detail: %v", err)
+		}
+		if err := os.MkdirAll(filepath.Join(T, "etc/mdadm"), 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(T, "etc/mdadm/mdadm.conf"), append([]byte("HOMEHOST <system>\nMAILADDR root\n"), out...), 0o644); err != nil {
+			return err
+		}
+		// Ubuntu starts with dracut. It leaves RAID out because it cannot see from this chroot that the system needs it
+		if err := os.MkdirAll(filepath.Join(T, "etc/dracut.conf.d"), 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(T, "etc/dracut.conf.d/90-vr-mirror.conf"), []byte("# The system disk is mirrored (RAID 1)\nadd_dracutmodules+=\" mdraid \"\nadd_drivers+=\" raid1 \"\nmdadmconf=\"yes\"\n"), 0o644); err != nil {
+			return err
+		}
+		// and it only assembles the arrays that are named on the kernel's command line
+		id := arrayID.FindSubmatch(out)
+		if id == nil {
+			return errors.New("mdadm did not name the new array")
+		}
+		if err := os.MkdirAll(filepath.Join(T, "etc/default/grub.d"), 0o755); err != nil {
+			return err
+		}
+		if err := os.WriteFile(filepath.Join(T, "etc/default/grub.d/vr-mirror.cfg"), fmt.Appendf(nil, "# The system disk is mirrored (RAID 1)\nGRUB_CMDLINE_LINUX=\"$GRUB_CMDLINE_LINUX rd.md.uuid=%s\"\n", id[1]), 0o644); err != nil {
+			return err
+		}
 	}
 	if err := run(nil, "mount", "-o", "umask=0077", esp, filepath.Join(T, "boot/efi")); err != nil {
 		return err
@@ -337,7 +394,7 @@ func (in *Installer) Install(ctx context.Context, p Plan) (err error) {
 	if err := chroot("apt-get", append([]string{"dist-upgrade"}, apt...)...); err != nil {
 		return err
 	}
-	if err := chroot("apt-get", append(append([]string{"install"}, apt...), Packages(p.UEFI)...)...); err != nil {
+	if err := chroot("apt-get", append(append([]string{"install"}, apt...), Packages(p.UEFI, mirror)...)...); err != nil {
 		return err
 	}
 	const deb = "/var/cache/vanilla-server.deb"
@@ -353,6 +410,18 @@ func (in *Installer) Install(ctx context.Context, p Plan) (err error) {
 	}
 
 	next() // Boot loader
+	// remember tells updates of GRUB where it is installed
+	remember := func(question string, devs ...string) error {
+		dir := in.ByID
+		if dir == "" {
+			dir = filepath.Join(T, "dev/disk/by-id")
+		}
+		var names []string
+		for _, d := range devs {
+			names = append(names, stableName(dir, d))
+		}
+		return run([]byte(question+" multiselect "+strings.Join(names, ", ")+"\n"), "chroot", T, "debconf-set-selections")
+	}
 	// udev of the new system creates /dev/disk, which GRUB needs for names that do not change
 	if err := chroot("/usr/lib/systemd/systemd-udevd", "--daemon"); err != nil {
 		return err
@@ -372,17 +441,35 @@ func (in *Installer) Install(ctx context.Context, p Plan) (err error) {
 		if err := chroot("grub-install", append(g, "--removable", "--no-nvram")...); err != nil {
 			return err
 		}
+		if mirror { // the second disk also starts alone
+			second := disk.PartPath(p.Disks[1], 2)
+			if err := chroot("mount", second, "/mnt"); err != nil {
+				return err
+			}
+			// Both again: the signed GRUB looks for its settings in EFI/ubuntu, even if it was started from the standard path
+			g := []string{"--target=x86_64-efi", "--efi-directory=/mnt", "--uefi-secure-boot", "--no-nvram"}
+			err := chroot("grub-install", append(g, "--bootloader-id=ubuntu")...)
+			if err == nil {
+				err = chroot("grub-install", append(g, "--removable")...)
+			}
+			if err2 := chroot("umount", "/mnt"); err == nil {
+				err = err2
+			}
+			if err != nil {
+				return err
+			}
+			if err := remember("grub-efi-amd64 grub-efi/install_devices", esp, second); err != nil {
+				return err
+			}
+		}
 	} else {
-		if err := chroot("grub-install", "--target=i386-pc", p.Disk); err != nil {
-			return err
+		for _, d := range p.Disks {
+			if err := chroot("grub-install", "--target=i386-pc", d); err != nil {
+				return err
+			}
 		}
 		// Updates of GRUB have to know the disk, otherwise they stop with a question
-		dir := in.Disks
-		if dir == "" {
-			dir = filepath.Join(T, "dev/disk/by-id")
-		}
-		sel := fmt.Sprintf("grub-pc grub-pc/install_devices multiselect %s\n", stableName(dir, p.Disk))
-		if err := run([]byte(sel), "chroot", T, "debconf-set-selections"); err != nil {
+		if err := remember("grub-pc grub-pc/install_devices", p.Disks...); err != nil {
 			return err
 		}
 	}
@@ -425,8 +512,23 @@ func (in *Installer) Close(p Plan) error {
 			return fmt.Errorf("umount %s: %v\n%s", filepath.Join(T, d), err, strings.TrimSpace(string(out)))
 		}
 	}
+	in.stopMirror(p)
 	return nil
 }
+
+// stopMirror writes the state of the array to the disks. An interrupted first synchronisation goes on after the restart.
+func (in *Installer) stopMirror(p Plan) {
+	if len(p.Disks) == 2 {
+		in.Run.Run(nil, nil, "mdadm", "--stop", mirrorDev)
+	}
+}
+
+var arrayID = regexp.MustCompile(`\bUUID=([0-9a-f:]{35})`)
+
+const (
+	mirrorDev = "/dev/md0"
+	typeRAID  = "A19D880F-05FC-4D3B-A006-743F0F84911E"
+)
 
 // udevEnv: otherwise udevadm does nothing in a chroot and still reports success.
 const udevEnv = "SYSTEMD_IGNORE_CHROOT=1"
@@ -459,13 +561,17 @@ func stableName(dir, dev string) string {
 }
 
 func writeFiles(T string, p Plan, rootID, espID string) error {
+	espOpts := "umask=0077"
+	if len(p.Disks) == 2 { // the server must also start when the first disk is broken
+		espOpts += ",nofail,x-systemd.device-timeout=10s"
+	}
 	hosts := fmt.Sprintf("127.0.0.1\tlocalhost\n127.0.1.1\t%s\n::1\tlocalhost ip6-localhost ip6-loopback\n", p.Hostname)
 	for _, f := range []struct {
 		rel     string
 		mode    os.FileMode
 		content string
 	}{
-		{"etc/fstab", 0o644, fmt.Sprintf("UUID=%s  /          ext4  defaults,noatime  0 1\nUUID=%s  /boot/efi  vfat  umask=0077        0 1\n", rootID, espID)},
+		{"etc/fstab", 0o644, fmt.Sprintf("UUID=%s  /          ext4  defaults,noatime  0 1\nUUID=%s  /boot/efi  vfat  %s  0 1\n", rootID, espID, espOpts)},
 		{"etc/hostname", 0o644, p.Hostname + "\n"},
 		{"etc/hosts", 0o644, hosts},
 		{"etc/machine-id", 0o444, ""}, // created at the first start
